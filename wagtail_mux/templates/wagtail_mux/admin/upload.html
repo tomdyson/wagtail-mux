@@ -1,0 +1,94 @@
+{% extends "wagtailadmin/generic/base.html" %}
+
+{% block main_content %}
+    <div style="max-width: 48rem;">
+        {% if error %}
+            <p class="help-block help-critical">The upload could not be started. {{ error }}</p>
+            <p><a href="{{ edit_url }}" class="button button-secondary">Back to the video</a></p>
+        {% else %}
+            <p>Choose the file for <strong>{{ video.title }}</strong>. It goes straight from this browser to Mux, so keep this page open until it finishes.</p>
+
+            <mux-uploader id="mux-uploader" endpoint="{{ upload_url }}"></mux-uploader>
+
+            <div id="mux-upload-status" class="w-mt-6" role="status" hidden>
+                <p id="mux-upload-message" class="help-block help-info"></p>
+                <img id="mux-upload-thumbnail" alt="" hidden style="max-width: 100%; border-radius: 3px;">
+                <p class="w-mt-4">
+                    <a href="{{ edit_url }}" class="button">Go to the video</a>
+                    <a href="{{ index_url }}" class="button button-secondary">All videos</a>
+                </p>
+            </div>
+        {% endif %}
+    </div>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    {% if not error %}
+        <script src="{{ uploader_script_url }}" defer></script>
+        {{ status_url|json_script:"mux-status-url" }}
+        <div id="mux-csrf" hidden>{% csrf_token %}</div>
+        <script>
+            (function () {
+                const uploader = document.getElementById('mux-uploader');
+                const box = document.getElementById('mux-upload-status');
+                const message = document.getElementById('mux-upload-message');
+                const thumbnail = document.getElementById('mux-upload-thumbnail');
+                const statusUrl = JSON.parse(document.getElementById('mux-status-url').textContent);
+                const csrfToken = document.querySelector('#mux-csrf input').value;
+                const POLL_EVERY = 4000;
+                const GIVE_UP_AFTER = 15 * 60 * 1000;
+
+                function show(text, kind) {
+                    box.hidden = false;
+                    message.className = 'help-block help-' + (kind || 'info');
+                    message.textContent = text;
+                }
+
+                // Ask this site, which asks Mux, until the video is ready.
+                function poll(startedAt) {
+                    fetch(statusUrl, {
+                        method: 'POST',
+                        headers: { 'X-CSRFToken': csrfToken },
+                        credentials: 'same-origin',
+                    })
+                        .then((response) => response.json())
+                        .then((data) => {
+                            if (data.ready) {
+                                show('The video is ready.', 'info');
+                                if (data.thumbnail_url) {
+                                    thumbnail.src = data.thumbnail_url;
+                                    thumbnail.hidden = false;
+                                }
+                                return;
+                            }
+                            if (data.status === 'errored') {
+                                show('Mux could not process the file: ' + (data.error || 'unknown error'), 'critical');
+                                return;
+                            }
+                            again(startedAt);
+                        })
+                        .catch(() => again(startedAt));
+                }
+
+                function again(startedAt) {
+                    if (Date.now() - startedAt > GIVE_UP_AFTER) {
+                        show('Mux is still processing the video. You can leave this page; it will show as ready in the list of videos.', 'warning');
+                        return;
+                    }
+                    window.setTimeout(() => poll(startedAt), POLL_EVERY);
+                }
+
+                uploader.addEventListener('success', () => {
+                    show('The upload has finished. Mux is processing the video, which usually takes a minute or two.');
+                    poll(Date.now());
+                });
+
+                uploader.addEventListener('uploaderror', (event) => {
+                    const detail = event.detail && event.detail.message ? ' (' + event.detail.message + ')' : '';
+                    show('The upload failed' + detail + '. Reload this page to try again.', 'critical');
+                });
+            })();
+        </script>
+    {% endif %}
+{% endblock %}

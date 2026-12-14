@@ -1,0 +1,42 @@
+{% extends "wagtailadmin/generic/edit.html" %}
+{% load wagtail_mux_tags %}
+
+{% block before_form %}
+    <div class="w-mb-8" style="max-width: 48rem;">
+        {% if video.is_playable %}
+            {% mux_player video %}
+        {% elif video.status == "waiting" %}
+            <p class="help-block help-warning">
+                This video has no file yet.
+                <a href="{{ upload_url }}" class="button button-small">Upload the file</a>
+            </p>
+        {% elif video.status == "preparing" %}
+            <p class="help-block help-info">Mux is processing this video. It usually takes a minute or two.</p>
+        {% elif video.status == "errored" %}
+            <p class="help-block help-critical">Mux could not process this video: {{ video.error_message }}</p>
+        {% else %}
+            <p class="help-block help-warning">
+                This video is set to {{ video.playback_policy }} playback, but its Mux asset has no
+                {{ video.playback_policy }} playback ID. Save the form with the playback setting you want, then check with Mux.
+            </p>
+        {% endif %}
+
+        <dl class="w-mt-4" style="display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1.5rem;">
+            <dt>Status</dt><dd>{{ video.get_status_display }}</dd>
+            {% if video.duration_display %}<dt>Length</dt><dd>{{ video.duration_display }}</dd>{% endif %}
+            {% if video.resolution %}<dt>Resolution</dt><dd>{{ video.resolution }}{% if video.aspect_ratio %} ({{ video.aspect_ratio }}){% endif %}</dd>{% endif %}
+            {% if video.video_quality %}<dt>Quality</dt><dd>{{ video.video_quality }}</dd>{% endif %}
+            {% if video.asset_id %}<dt>Mux asset</dt><dd><code>{{ video.asset_id }}</code></dd>{% endif %}
+        </dl>
+
+        <form action="{{ refresh_url }}" method="post" class="w-mt-4">
+            {% csrf_token %}
+            <button type="submit" class="button button-small button-secondary">Check with Mux</button>
+        </form>
+    </div>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    {% if video.is_playable %}<script src="{{ player_script_url }}" defer></script>{% endif %}
+{% endblock %}

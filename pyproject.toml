@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wagtail-mux"
+version = "0.1.0"
+description = "Upload videos to Mux from the Wagtail admin and use them in Wagtail pages"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Tom Dyson" }]
+classifiers = [
+    "Framework :: Django",
+    "Framework :: Wagtail",
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "wagtail>=8.1",
+    "mux-python>=5.0,<6",
+    "PyJWT[crypto]>=2.8",
+]
+
+[project.optional-dependencies]
+testing = [
+    "pytest>=8",
+    "pytest-django>=4.8",
+]
+
+[project.urls]
+Source = "https://github.com/tomdyson/wagtail-mux"
+
+[tool.hatch.build.targets.wheel]
+packages = ["wagtail_mux"]
+
+[tool.hatch.build.targets.sdist]
+include = ["wagtail_mux", "README.md"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.settings"
+pythonpath = ["."]
+testpaths = ["tests"]
