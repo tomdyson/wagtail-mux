@@ -29,6 +29,8 @@ video.
 - **Your own fields.** The video model is swappable, like Wagtail's images.
 - **Kept in step with Mux** by a webhook that checks Mux's signature, with
   a `mux_sync` command for catching up.
+- **An API, experimental**, on Wagtail's API v3: videos can be listed,
+  created (from a file or a URL), edited and deleted without a browser.
 
 Needs Wagtail 8.1 or later, which means Python 3.11 or later. Live streaming is not
 covered.
@@ -48,6 +50,7 @@ covered.
 - [Adding your own fields](#adding-your-own-fields)
 - [Settings](#settings)
 - [Keeping in step with Mux](#keeping-in-step-with-mux)
+- [The API (experimental)](#the-api-experimental)
 - [What it costs](#what-it-costs)
 - [Translations](#translations)
 - [Development](#development)
@@ -303,6 +306,140 @@ python manage.py mux_sync --no-import  # only videos this site already has
 
 It lists any video whose asset has gone from Mux, and deletes nothing.
 
+## The API (experimental)
+
+> **Experimental.** This is built on Wagtail's API v3, which is a preview
+> in Wagtail 8.0 and 8.1 and may change, and this part of wagtail-mux will
+> change with it. Pin your versions if you depend on it.
+
+Install Wagtail's API v3 and the video routes come with it; without it,
+nothing here is loaded:
+
+```python
+# settings.py
+INSTALLED_APPS = [
+    # ...
+    "wagtail.api.v3",
+]
+
+# urls.py
+from wagtail.api.v3.urls import api
+
+urlpatterns = [
+    # ...
+    path("api/v3-preview/", api.urls),
+]
+```
+
+Requests send a Wagtail API token (Settings › API tokens in the admin, or
+`manage.py api_tokens create`) and act as its user:
+`Authorization: Bearer wagtail_…`.
+
+### Videos
+
+Mounted at `/mux-videos/` under the API's address. **Every route needs a
+token, reads included**, and the same model permission the admin asks for:
+any video permission to read, `add` to create, `change` to edit, `delete` to
+delete, and `add` or `change` for the two actions.
+
+| Route | |
+|---|---|
+| `GET /mux-videos/` | List: `{"count": …, "items": […]}`. Filter with `status` (`waiting`, `preparing`, `ready`, `errored`) and `collection_id`; `search` finds words in titles and transcripts; `order`, `limit`, `offset` |
+| `GET /mux-videos/{id}/` | One video, with its transcript |
+| `POST /mux-videos/` | Create a video, from a file or a URL (below) |
+| `PATCH /mux-videos/{id}/` | Edit `title`, `playback_policy`, `thumbnail_time`, `caption_language`, `collection_id` and your own model's fields |
+| `DELETE /mux-videos/{id}/` | Delete it, and its asset at Mux (`MUX_DELETE_ASSET_ON_DELETE`), which can't be undone. Refused with 409 while anything on the site uses the video |
+| `POST /mux-videos/{id}/actions/refresh/` | Ask Mux how the video is getting on, as "Check with Mux" does |
+| `POST /mux-videos/{id}/actions/upload/` | A new address to send the file to, for a video still waiting for one; 409 once it has a file |
+
+A video reads as its fields (`id`, `title`, `status`, `asset_id`,
+`playback_policy`, both playback IDs, `duration`, `aspect_ratio`,
+`thumbnail_time`, `caption_language`, `caption_status`, …), its
+`collection`, and `meta` with `type`, `detail_url`, `admin_url` and
+`poster_url`.
+
+**From a file.** Create the video, then `PUT` the file to the address in the
+reply. Mux takes it for an hour, and the webhook (or the refresh action)
+follows it from there:
+
+```bash
+curl -s -X POST https://example.com/api/v3-preview/mux-videos/ \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title": "Spring concert, first half", "caption_language": "en"}'
+# {"id": 12, "status": "waiting", ..., "upload": {"url": "https://storage.googleapis.com/..."}}
+
+curl -X PUT -T first-half.mp4 "https://storage.googleapis.com/..."
+```
+
+**From a URL.** Give `url` and Mux fetches the file itself; the video comes
+back `preparing`, with its asset already made. The asset carries the same
+passthrough ID, title, playback and captions as an upload would:
+
+```bash
+curl -s -X POST https://example.com/api/v3-preview/mux-videos/ \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title": "Rehearsal", "url": "https://files.example.com/rehearsal.mp4"}'
+```
+
+If Mux refuses or can't be reached, nothing is created and the reply is a
+502.
+
+**Edits behave as the admin's edit form.** They are checked by the same
+form, and the new title, poster time, playback and captions are sent to Mux
+in the same way. A change Mux won't take is saved here and listed in
+`meta.warnings`, as the admin shows a message, except a change of playback:
+if Mux refuses that, nothing is saved and the reply is a 502. Fields you
+leave out of a `PATCH` keep their values.
+
+Errors are `application/problem+json`, as everywhere in Wagtail's API v3: 401
+without a valid token, 403 without the permission, 422 for what the form
+refuses.
+
+### Videos in pages
+
+A page's API output describes a chosen video briefly, in a
+`MuxVideoChooserBlock` and in a foreign key to the video model alike:
+
+```json
+{
+  "id": 12,
+  "title": "Spring concert, first half",
+  "status": "ready",
+  "duration": 2712.4,
+  "aspect_ratio": "16:9",
+  "playback_policy": "public",
+  "playback_id": "a1b2c3",
+  "poster_url": "https://image.mux.com/a1b2c3/thumbnail.jpg"
+}
+```
+
+`playback_id` and `poster_url` are given only for a **public** video; for a
+signed one they are `null`, so the output never lets a reader play a signed
+video. (A foreign key also has `meta.type`.) Pages write a video by its ID:
+`"video_id": 12` for a foreign key, `{"type": "video", "value": 12}` in a
+StreamField. Mark the field writable as usual:
+
+```python
+from wagtail.api import APIField
+
+class FilmPage(Page):
+    video = models.ForeignKey(get_video_model_string(), ...)
+
+    api_fields = [APIField("video", writable=True)]
+```
+
+To show the description under another name, or for a video reached through
+another object, use the serializer:
+
+```python
+from wagtail_mux.api.fields import MuxVideoField
+
+api_fields = [APIField("featured", serializer=MuxVideoField(source="video"))]
+```
+
+Python code can get the same description from `video.get_api_summary()`.
+The block's output in Wagtail's v2 API changes too: it was the video's ID.
+
 ## What it costs
 
 Mux charges for the minutes of video you store and the minutes people watch;
@@ -340,6 +477,12 @@ to run against the built-in one as well:
 
 ```bash
 WAGTAIL_MUX_TEST_MODEL=wagtail_mux.MuxVideo pytest
+```
+
+They run with Wagtail's API v3 installed; to check the package without it:
+
+```bash
+WAGTAIL_MUX_TEST_API=off pytest
 ```
 
 `tests/` is also a small Wagtail project for trying the admin by hand:

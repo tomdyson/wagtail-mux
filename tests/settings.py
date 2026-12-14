@@ -63,6 +63,12 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
 ]
 
+# Wagtail's API v3, with the videos routes. Set WAGTAIL_MUX_TEST_API=off to
+# check that the package works without it.
+TEST_API = os.environ.get("WAGTAIL_MUX_TEST_API", "on") != "off"
+if TEST_API:
+    INSTALLED_APPS.append("wagtail.api.v3")
+
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",

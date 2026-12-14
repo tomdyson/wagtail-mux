@@ -1,9 +1,11 @@
 from django.db import models
 from wagtail import blocks
 from wagtail.admin.panels import FieldPanel
+from wagtail.api import APIField
 from wagtail.fields import StreamField
 from wagtail.models import Page
 
+from wagtail_mux.api.fields import MuxVideoField
 from wagtail_mux.blocks import MuxVideoChooserBlock
 from wagtail_mux.models import AbstractMuxVideo, get_video_model_string
 
@@ -38,4 +40,11 @@ class VideoPage(Page):
     content_panels = Page.content_panels + [
         FieldPanel("video"),
         FieldPanel("body"),
+    ]
+
+    api_fields = [
+        APIField("video", writable=True),
+        APIField("body", writable=True),
+        # The same description under another name, through the serializer.
+        APIField("featured", serializer=MuxVideoField(source="video")),
     ]

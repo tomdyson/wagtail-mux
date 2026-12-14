@@ -6,16 +6,33 @@ go through ``apply_asset``.
 
 import logging
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
+from django.utils.translation import gettext as _
 
 from . import client, signing
 from .conf import get_setting
 from .models import CaptionStatus, PlaybackPolicy, VideoStatus, get_video_model
 
 logger = logging.getLogger(__name__)
+
+#: What a call to Mux can fail with: Mux refusing, or settings missing.
+MUX_ERRORS = (client.ApiException, ImproperlyConfigured)
+
+
+def describe_error(error):
+    """A sentence for the editor; the detail goes to the log."""
+    if isinstance(error, ImproperlyConfigured):
+        return str(error)
+    status = getattr(error, "status", None)
+    if status in (401, 403):
+        return _("Mux refused the access token (MUX_TOKEN_ID and MUX_TOKEN_SECRET).")
+    return _("Mux could not be reached or returned an error. Try again shortly.")
 
 ASSET_STATUSES = {
     "preparing": VideoStatus.PREPARING,
@@ -259,6 +276,29 @@ def start_upload(video, cors_origin):
     return upload["url"]
 
 
+def start_from_url(video, url):
+    """Have Mux fetch a saved video's file from a public URL.
+
+    The asset carries the same passthrough ID, title, playback and captions
+    as one made from an upload. Returns the video, now "preparing".
+    """
+    if video.asset_id or video.upload_id:
+        raise ValueError("This video already has a file, or one on its way.")
+    asset = client.create_asset_from_url(video, url)
+    with transaction.atomic():
+        # A webhook may have found the video by its passthrough meanwhile.
+        video.refresh_from_db(from_queryset=_videos().select_for_update())
+        if video.caption_language and not video.caption_status:
+            # Asked for with the asset, so not to be asked for again.
+            video.caption_status = CaptionStatus.PREPARING
+        if not video.source_filename:
+            name = PurePosixPath(urlsplit(url).path).name
+            video.source_filename = name[:255]
+        apply_asset(video, asset, save=False)
+        video.save()
+    return video
+
+
 def refresh_video(video):
     """Ask Mux about one video. For sites, or moments, without webhooks."""
     if not video.asset_id and video.upload_id:
@@ -363,6 +403,108 @@ def push_thumbnail_time(video):
         return False
     client.set_thumbnail_time(video.asset_id, video.thumbnail_time)
     return True
+
+
+# Editing and deleting, for the admin and the API alike
+
+
+class PlaybackChangeError(Exception):
+    """Mux could not apply a new playback policy: the edit must roll back."""
+
+
+#: The stored values that decide what an edit has to tell Mux.
+SYNCED_FIELDS = ("playback_policy", "title", "thumbnail_time", "caption_language")
+
+
+@dataclass
+class EditResult:
+    """What happened at Mux after an edit was saved."""
+
+    #: Mux has been asked to write captions now.
+    captions_requested: bool = False
+    #: Changes saved here that Mux did not take, as sentences for the editor.
+    warnings: list[str] = field(default_factory=list)
+
+
+def save_edit(video, save, *, playback_editable=True):
+    """Save an edit to a video, then bring its asset at Mux into line.
+
+    ``save`` saves the edited video and returns it: a form's save, say. The
+    edit is compared with what is stored, not with what a form thinks has
+    changed, since that decides whether playback IDs are altered at Mux.
+    ``playback_editable`` says whether the edit could have set the policy,
+    and so may repair playback IDs that don't match it.
+
+    Call inside a transaction. ``PlaybackChangeError`` means Mux refused the
+    new playback policy and the transaction must roll back, saving nothing.
+    Any other step that Mux refuses leaves the edit saved, with a warning.
+    Returns ``(video, EditResult)``.
+    """
+    stored = {}
+    if video.pk is not None:
+        stored = (
+            _videos().filter(pk=video.pk).values(*SYNCED_FIELDS).first() or {}
+        )
+    video = save()
+    result = EditResult()
+    policy_changed = video.playback_policy != stored.get("playback_policy")
+    needs_repair = (video.is_ready and not video.playback_id) or (
+        video.is_signed and video.public_playback_id
+    )
+    if (video.asset_id or video.upload_id) and (
+        policy_changed or (needs_repair and playback_editable)
+    ):
+        try:
+            set_playback_policy(video)
+        except MUX_ERRORS as e:
+            logger.exception("Could not change Mux playback")
+            raise PlaybackChangeError(describe_error(e)) from e
+
+    def tell_mux(action, failure):
+        try:
+            return action(video)
+        except MUX_ERRORS as e:
+            logger.exception("%s", failure)
+            result.warnings.append(f"{failure} {describe_error(e)}")
+
+    if video.caption_language != stored.get("caption_language"):
+        # Before the file is uploaded this only resets what is stored here;
+        # the upload itself then asks for the captions.
+        result.captions_requested = bool(
+            tell_mux(
+                set_captions,
+                _("The captions setting was saved here but not changed at Mux."),
+            )
+        )
+    if not video.asset_id:
+        return video, result
+    if video.title != stored.get("title"):
+        tell_mux(push_title, _("The new title was saved here but not sent to Mux."))
+    if video.thumbnail_time != stored.get("thumbnail_time"):
+        tell_mux(
+            push_thumbnail_time,
+            _("The poster time was saved here but Mux did not accept it."),
+        )
+    return video, result
+
+
+def deletes_asset(video):
+    """Whether deleting this video deletes its asset at Mux too."""
+    return bool(get_setting("MUX_DELETE_ASSET_ON_DELETE") and video.asset_id)
+
+
+def delete_asset(video):
+    """Delete a video's asset at Mux, before the video itself is deleted.
+
+    Does nothing if ``MUX_DELETE_ASSET_ON_DELETE`` is off. Raises one of
+    ``MUX_ERRORS`` if Mux refuses, in which case keep the video.
+    """
+    if not deletes_asset(video):
+        return
+    try:
+        client.delete_asset(video.asset_id)
+    except client.NotFoundException:
+        pass  # Already gone from Mux.
 
 
 # Captions

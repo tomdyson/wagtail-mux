@@ -35,6 +35,10 @@ jobs:
         run: pytest
         env:
           WAGTAIL_MUX_TEST_MODEL: wagtail_mux.MuxVideo
+      - name: Tests, without Wagtail's API v3
+        run: pytest
+        env:
+          WAGTAIL_MUX_TEST_API: "off"
       - name: Migrations are up to date
         run: python manage.py makemigrations --check --dry-run
 

@@ -21,6 +21,12 @@ class MuxVideoChooserBlock(ChooserBlock):
 
         return mux_video_chooser_viewset.widget_class()
 
+    def get_api_representation(self, value, context=None):
+        """A short description of the video; see ``get_api_summary``."""
+        if value is None:
+            return None
+        return value.get_api_summary()
+
     class Meta:
         icon = "media"
         template = "wagtail_mux/blocks/video.html"

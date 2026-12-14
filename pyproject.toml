@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wagtail-mux"
-version = "0.1.0"
+version = "0.2.0"
 description = "Upload videos to Mux from the Wagtail admin and use them in Wagtail pages"
 readme = "README.md"
 requires-python = ">=3.11"
