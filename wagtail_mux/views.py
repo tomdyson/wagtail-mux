@@ -2,7 +2,7 @@
 
 import logging
 
-from django.core.exceptions import ImproperlyConfigured, PermissionDenied
+from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -16,25 +16,16 @@ from wagtail.admin.views.generic import chooser as chooser_views
 from wagtail.admin.views.generic.base import WagtailAdminTemplateMixin
 from wagtail.admin.views.generic.permissions import PermissionCheckedMixin
 
-from . import client, services
+from . import services
 from .columns import CaptionsColumn, PreviewColumn, StatusColumn, status_class
 from .conf import caption_language_name, get_setting
-from .models import VideoStatus, get_video_model
+from .models import VideoStatus
 from .widgets import chooser_preview
 
 logger = logging.getLogger(__name__)
 
-MUX_ERRORS = (client.ApiException, ImproperlyConfigured)
-
-
-def describe_error(error):
-    """A sentence for the editor; the detail goes to the log."""
-    if isinstance(error, ImproperlyConfigured):
-        return str(error)
-    status = getattr(error, "status", None)
-    if status in (401, 403):
-        return _("Mux refused the access token (MUX_TOKEN_ID and MUX_TOKEN_SECRET).")
-    return _("Mux could not be reached or returned an error. Try again shortly.")
+MUX_ERRORS = services.MUX_ERRORS
+describe_error = services.describe_error
 
 
 def cors_origin(request):
@@ -213,10 +204,6 @@ class IndexView(generic.IndexView):
         ]
 
 
-class PlaybackChangeError(Exception):
-    """Abort Wagtail's save transaction if Mux cannot apply the policy."""
-
-
 class EditView(generic.EditView):
     upload_url_name = None
     refresh_url_name = None
@@ -225,7 +212,7 @@ class EditView(generic.EditView):
     def form_valid(self, form):
         try:
             return super().form_valid(form)
-        except PlaybackChangeError as e:
+        except services.PlaybackChangeError as e:
             # Wagtail wraps save_instance in a transaction. A failed policy
             # change must roll back before we display the form for a retry.
             form.instance.refresh_from_db()
@@ -238,53 +225,12 @@ class EditView(generic.EditView):
             return self.form_invalid(form)
 
     def save_instance(self):
-        # Compare with what is stored, rather than trusting the form's idea of
-        # what changed: this decides whether playback IDs are altered at Mux.
-        stored = (
-            get_video_model()
-            ._default_manager.filter(pk=self.form.instance.pk)
-            .values("playback_policy", "title", "thumbnail_time", "caption_language")
-            .first()
-        ) or {}
-        video = super().save_instance()
-        policy_changed = video.playback_policy != stored.get("playback_policy")
-        needs_repair = (video.is_ready and not video.playback_id) or (
-            video.is_signed and video.public_playback_id
+        video, result = services.save_edit(
+            self.form.instance,
+            super().save_instance,
+            playback_editable="playback_policy" in self.form.fields,
         )
-        if (video.asset_id or video.upload_id) and (
-            policy_changed or (needs_repair and "playback_policy" in self.form.fields)
-        ):
-            try:
-                services.set_playback_policy(video)
-            except MUX_ERRORS as e:
-                logger.exception("Could not change Mux playback")
-                raise PlaybackChangeError(describe_error(e)) from e
-        if video.caption_language != stored.get("caption_language"):
-            # Before the file is uploaded this only resets what is stored
-            # here; the upload itself then asks for the captions.
-            self.tell_mux(
-                self.change_captions,
-                video,
-                _("The captions setting was saved here but not changed at Mux."),
-            )
-        if not video.asset_id:
-            return video
-        if video.title != stored.get("title"):
-            self.tell_mux(
-                services.push_title,
-                video,
-                _("The new title was saved here but not sent to Mux."),
-            )
-        if video.thumbnail_time != stored.get("thumbnail_time"):
-            self.tell_mux(
-                services.push_thumbnail_time,
-                video,
-                _("The poster time was saved here but Mux did not accept it."),
-            )
-        return video
-
-    def change_captions(self, video):
-        if services.set_captions(video):
+        if result.captions_requested:
             messages.success(
                 self.request,
                 _(
@@ -292,13 +238,9 @@ class EditView(generic.EditView):
                     "video's length. The transcript appears here when they are done."
                 ),
             )
-
-    def tell_mux(self, action, video, failure):
-        try:
-            action(video)
-        except MUX_ERRORS as e:
-            logger.exception("%s", failure)
-            messages.error(self.request, f"{failure} {describe_error(e)}")
+        for warning in result.warnings:
+            messages.error(self.request, warning)
+        return video
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -325,7 +267,7 @@ class EditView(generic.EditView):
 class DeleteView(generic.DeleteView):
     @property
     def deletes_asset(self):
-        return bool(get_setting("MUX_DELETE_ASSET_ON_DELETE") and self.object.asset_id)
+        return services.deletes_asset(self.object)
 
     @property
     def confirmation_message(self):
@@ -339,19 +281,16 @@ class DeleteView(generic.DeleteView):
     def form_valid(self, form):
         if self.usage and self.usage.is_protected:
             raise PermissionDenied
-        if self.deletes_asset:
-            try:
-                client.delete_asset(self.object.asset_id)
-            except client.NotFoundException:
-                pass  # Already gone from Mux.
-            except MUX_ERRORS as e:
-                logger.exception("Could not delete asset at Mux")
-                messages.error(
-                    self.request,
-                    _("The video was not deleted. %(reason)s")
-                    % {"reason": describe_error(e)},
-                )
-                return redirect(self.get_success_url())
+        try:
+            services.delete_asset(self.object)
+        except MUX_ERRORS as e:
+            logger.exception("Could not delete asset at Mux")
+            messages.error(
+                self.request,
+                _("The video was not deleted. %(reason)s")
+                % {"reason": describe_error(e)},
+            )
+            return redirect(self.get_success_url())
         return super().form_valid(form)
 
 

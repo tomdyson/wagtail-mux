@@ -88,17 +88,21 @@ class BaseMuxVideoForm(WagtailAdminModelForm):
         return seconds
 
 
-def get_video_form(for_update=False):
+def get_video_form(for_update=False, fields=None):
     """The admin form for the video model in use.
 
     Its fields come from the model's ``admin_create_form_fields`` and
     ``admin_edit_form_fields``, so a custom model's own fields appear too.
+    ``fields``, if given, narrows it to those of them, as the API does for a
+    partial update.
     """
     model = get_video_model()
-    fields = (
+    form_fields = list(
         model.admin_edit_form_fields if for_update else model.admin_create_form_fields
     )
-    return modelform_factory(model, form=BaseMuxVideoForm, fields=list(fields))
+    if fields is not None:
+        form_fields = [name for name in form_fields if name in fields]
+    return modelform_factory(model, form=BaseMuxVideoForm, fields=form_fields)
 
 
 def get_chooser_upload_form():

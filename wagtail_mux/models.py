@@ -7,10 +7,12 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
+from wagtail.api import APIField
 from wagtail.models import CollectionMember
 from wagtail.search import index
 
 from . import signing
+from .api.fields import PublicPlaybackIdField, PublicPosterUrlField, summarise
 from .conf import default_playback_policy
 
 IMAGE_HOST = "https://image.mux.com"
@@ -148,6 +150,18 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
         "collection",
     ]
 
+    # How a foreign key to a video reads in a page's API output: briefly,
+    # and playable only if public. The videos API itself says more.
+    api_fields = [
+        "title",
+        "status",
+        "duration",
+        "aspect_ratio",
+        "playback_policy",
+        APIField("playback_id", serializer=PublicPlaybackIdField(source="*")),
+        APIField("poster_url", serializer=PublicPosterUrlField(source="*")),
+    ]
+
     search_fields = CollectionMember.search_fields + [
         index.SearchField("title"),
         index.AutocompleteField("title"),
@@ -236,6 +250,14 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
     @property
     def poster_url(self):
         return self.get_thumbnail_url()
+
+    def get_api_summary(self):
+        """A short description, safe for anyone who can read the page it is on.
+
+        A public video's playback ID and poster address are included; a signed
+        video's are not.
+        """
+        return summarise(self)
 
     # Captions
 

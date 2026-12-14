@@ -25,6 +25,7 @@ __all__ = [
     "ApiException",
     "NotFoundException",
     "create_direct_upload",
+    "create_asset_from_url",
     "get_direct_upload",
     "cancel_direct_upload",
     "get_asset",
@@ -94,29 +95,50 @@ def _caption_settings(language_code):
     return {"language_code": language_code, "name": name}
 
 
-def create_direct_upload(video, cors_origin):
-    """Ask Mux for a URL the browser can send this video's file to."""
+def _new_asset_settings(video, input_url=None):
+    """What a new asset for this video starts with, for an upload or a URL."""
     asset_settings = {
         "playback_policies": [video.playback_policy],
         "passthrough": str(video.uid),
         "meta": _meta(video),
     }
+    asset_input = {"url": input_url} if input_url else {}
     if video.caption_language:
-        asset_settings["inputs"] = [
-            {"generated_subtitles": [_caption_settings(video.caption_language)]}
+        asset_input["generated_subtitles"] = [
+            _caption_settings(video.caption_language)
         ]
+    if asset_input:
+        asset_settings["inputs"] = [asset_input]
     quality = get_setting("MUX_VIDEO_QUALITY")
     if quality:
         asset_settings["video_quality"] = quality
+    if get_setting("MUX_TEST_ASSETS"):
+        asset_settings["test"] = True
+    return asset_settings
+
+
+def create_direct_upload(video, cors_origin):
+    """Ask Mux for a URL the browser can send this video's file to."""
     body = {
-        "new_asset_settings": asset_settings,
+        "new_asset_settings": _new_asset_settings(video),
         "cors_origin": cors_origin,
         "timeout": 3600,
     }
     if get_setting("MUX_TEST_ASSETS"):
-        asset_settings["test"] = True
         body["test"] = True
     return _call("POST", "/video/v1/uploads", body=body)
+
+
+def create_asset_from_url(video, url):
+    """Ask Mux to fetch this video's file from a public URL.
+
+    The asset carries the same settings as one made from an upload. Mux
+    replies at once with the new asset, "preparing", and fetches the file
+    afterwards; a URL it can't fetch makes the asset "errored".
+    """
+    return _call(
+        "POST", "/video/v1/assets", body=_new_asset_settings(video, input_url=url)
+    )
 
 
 def get_direct_upload(upload_id):

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+- **An API for videos, experimental**, on Wagtail's API v3 (a preview, which
+  may change; this will change with it). Loaded only when `wagtail.api.v3`
+  is installed. Routes at `/mux-videos/`: list (by status, collection or
+  search), detail, create, update, delete, a refresh action that asks Mux,
+  and an action that gives a waiting video an upload address. Every route
+  needs an API token, reads included, and the model permission.
+- Create a video from a file, with an upload address to `PUT` it to, or from
+  a public URL that Mux fetches (a new Mux call, carrying the same
+  passthrough ID, title, playback and captions as an upload).
+- API edits go through the admin's form and make the same calls to Mux:
+  the edit and delete logic moved out of the admin views into `services`,
+  where both share it.
+- In page output, `MuxVideoChooserBlock` and foreign keys to the video model
+  give a short description: ID, title, status, length, aspect ratio, and for
+  a public video only its playback ID and poster address. Also
+  `wagtail_mux.api.fields.MuxVideoField`, a `FieldSerializer` giving the
+  same, and `video.get_api_summary()`. The block's v2 API output was the
+  video's ID; it is now this description.
+
 ## 0.1.0 (2026-12-14)
 
 First release as an installable package. The 2021 prototype was a demo
