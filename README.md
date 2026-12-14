@@ -343,8 +343,11 @@ WAGTAIL_MUX_TEST_MODEL=wagtail_mux.MuxVideo pytest
 ```bash
 python manage.py migrate
 python manage.py createsuperuser
-MUX_TOKEN_ID=... MUX_TOKEN_SECRET=... python manage.py runserver
+python manage.py runserver
 ```
+
+It reads Mux credentials from the environment, or from a `.env` file beside
+`manage.py` with `MUX_TOKEN_ID=...` lines, which git ignores.
 
 To receive webhooks on a laptop, Mux's CLI can forward them, signed:
 

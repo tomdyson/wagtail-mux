@@ -4,14 +4,35 @@
     python manage.py createsuperuser
     python manage.py runserver
 
-Real Mux credentials, if you want them, come from the environment; the tests
-never need them.
+Real Mux credentials, if you want them, come from the environment or from a
+.env file beside manage.py (which git ignores). The tests never need them,
+and never read the file.
 """
 
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
+
+
+def _read_env_file(path):
+    """KEY=VALUE lines into os.environ, without overriding what is set."""
+    if not path.exists():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip().removeprefix("export ")
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        os.environ.setdefault(key.strip(), value)
+
+
+if "pytest" not in sys.modules:
+    _read_env_file(BASE_DIR.parent / ".env")
 
 SECRET_KEY = "not-a-secret-used-only-for-tests"
 DEBUG = True
@@ -99,3 +120,6 @@ MUX_TOKEN_SECRET = os.environ.get("MUX_TOKEN_SECRET")
 MUX_WEBHOOK_SECRET = os.environ.get("MUX_WEBHOOK_SECRET")
 MUX_SIGNING_KEY_ID = os.environ.get("MUX_SIGNING_KEY_ID")
 MUX_SIGNING_PRIVATE_KEY = os.environ.get("MUX_SIGNING_PRIVATE_KEY")
+# Set MUX_IMPORT_UNKNOWN_ASSETS=false when the Mux environment holds assets
+# that have nothing to do with this project.
+MUX_IMPORT_UNKNOWN_ASSETS = os.environ.get("MUX_IMPORT_UNKNOWN_ASSETS", "true") != "false"
