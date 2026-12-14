@@ -6,10 +6,12 @@ import time
 import pytest
 from django.urls import reverse
 
-from wagtail_mux.models import MuxVideo
+from wagtail_mux.models import get_video_model
 from wagtail_mux.webhooks import parse_signature_header, verify_signature
 
 from .conftest import WEBHOOK_SECRET, asset_payload
+
+MuxVideo = get_video_model()
 
 
 def sign(body, secret=WEBHOOK_SECRET, timestamp=None):
@@ -169,7 +171,7 @@ def test_ready_event_fills_in_the_details(client, make_video):
     assert video.duration == 312.4
     assert video.aspect_ratio == "16:9"
     assert video.resolution == "1080p"
-    assert video.video_quality == "basic"
+    assert video.audio_only is False
 
 
 @pytest.mark.django_db

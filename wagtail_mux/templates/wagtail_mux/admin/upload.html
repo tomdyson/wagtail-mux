@@ -45,13 +45,18 @@
                     message.textContent = text;
                 }
 
-                // Ask this site, which asks Mux, until the video is ready.
-                function poll(startedAt) {
-                    fetch(statusUrl, {
+                function post(fields) {
+                    return fetch(statusUrl, {
                         method: 'POST',
                         headers: { 'X-CSRFToken': csrfToken },
                         credentials: 'same-origin',
-                    })
+                        body: fields ? new URLSearchParams(fields) : undefined,
+                    });
+                }
+
+                // Ask this site, which asks Mux, until the video is ready.
+                function poll(startedAt) {
+                    post()
                         .then((response) => response.json())
                         .then((data) => {
                             if (data.ready) {
@@ -78,6 +83,14 @@
                     }
                     window.setTimeout(() => poll(startedAt), POLL_EVERY);
                 }
+
+                // Keep the file's name, so the video can be traced to its original.
+                uploader.addEventListener('uploadstart', (event) => {
+                    const file = event.detail && event.detail.file;
+                    if (file && file.name) {
+                        post({ filename: file.name }).catch(() => {});
+                    }
+                });
 
                 uploader.addEventListener('success', () => {
                     show('The upload has finished. Mux is processing the video, which usually takes a minute or two.');

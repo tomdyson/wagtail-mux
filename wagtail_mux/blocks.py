@@ -11,9 +11,9 @@ class MuxVideoChooserBlock(ChooserBlock):
 
     @cached_property
     def target_model(self):
-        from .models import MuxVideo
+        from .models import get_video_model
 
-        return MuxVideo
+        return get_video_model()
 
     @cached_property
     def widget(self):

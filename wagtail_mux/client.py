@@ -19,6 +19,8 @@ __all__ = [
     "delete_asset",
     "create_playback_id",
     "delete_playback_id",
+    "update_asset_meta",
+    "set_thumbnail_time",
 ]
 
 
@@ -27,6 +29,12 @@ def _api_client():
     configuration.username = require_setting("MUX_TOKEN_ID")
     configuration.password = require_setting("MUX_TOKEN_SECRET")
     return mux_python.ApiClient(configuration)
+
+
+def _meta(video):
+    # Mux shows these in its dashboard and in Mux Data. They can be read by
+    # browsers, so nothing private goes in them.
+    return mux_python.AssetMetadata(title=video.title[:512], external_id=str(video.uid))
 
 
 def _assets_api():
@@ -42,7 +50,7 @@ def create_direct_upload(video, cors_origin):
     asset_settings = {
         "playback_policies": [video.playback_policy],
         "passthrough": str(video.uid),
-        "meta": mux_python.AssetMetadata(title=video.title[:512]),
+        "meta": _meta(video),
     }
     quality = get_setting("MUX_VIDEO_QUALITY")
     if quality:
@@ -91,3 +99,37 @@ def create_playback_id(asset_id, policy):
 
 def delete_playback_id(asset_id, playback_id):
     _assets_api().delete_asset_playback_id(asset_id, playback_id)
+
+
+def update_asset_meta(video):
+    """Send the video's title to Mux, where it labels the asset."""
+    request = mux_python.UpdateAssetRequest(meta=_meta(video))
+    return _assets_api().update_asset(video.asset_id, request).data.to_dict()
+
+
+def set_thumbnail_time(asset_id, seconds):
+    """Set, or with None clear, the frame Mux uses as the asset's still image.
+
+    Mux accepts this only for a ready asset, and refuses (400) a time outside
+    the video. mux-python 5.3 has no method for it, so these are raw calls.
+    See https://www.mux.com/docs/guides/set-a-default-thumbnail
+    """
+    api_client = _api_client()
+    options = {
+        "path_params": {"ASSET_ID": asset_id},
+        "header_params": {"Content-Type": "application/json"},
+        "auth_settings": ["accessToken"],
+        "_return_http_data_only": True,
+        "_preload_content": False,
+    }
+    if seconds is None:
+        api_client.call_api(
+            "/video/v1/assets/{ASSET_ID}/thumbnail-time", "DELETE", **options
+        )
+    else:
+        api_client.call_api(
+            "/video/v1/assets/{ASSET_ID}",
+            "PATCH",
+            body={"thumbnail_time": float(seconds)},
+            **options,
+        )

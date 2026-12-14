@@ -5,12 +5,12 @@ from wagtail.admin.viewsets.chooser import ChooserViewSet
 from wagtail.admin.viewsets.model import ModelViewSet
 
 from . import views
-from .forms import MuxVideoCreateForm, MuxVideoEditForm
-from .models import MuxVideo
+from .forms import get_video_form
+from .models import get_video_model
 
 
 class MuxVideoViewSet(ModelViewSet):
-    model = MuxVideo
+    model = get_video_model()
     icon = "media"
     menu_label = "Videos"
     menu_order = 350
@@ -24,14 +24,14 @@ class MuxVideoViewSet(ModelViewSet):
         "playback_policy",
         "created_at",
     ]
-    list_filter = ["status", "playback_policy"]
+    list_filter = ["status", "playback_policy", "collection"]
     add_view_class = views.CreateView
     edit_view_class = views.EditView
     delete_view_class = views.DeleteView
     edit_template_name = "wagtail_mux/admin/edit.html"
 
     def get_form_class(self, for_update=False):
-        return MuxVideoEditForm if for_update else MuxVideoCreateForm
+        return get_video_form(for_update=for_update)
 
     def get_add_view_kwargs(self, **kwargs):
         return super().get_add_view_kwargs(
@@ -95,7 +95,7 @@ class MuxVideoChooseResultsView(ChooserColumnsMixin, chooser_views.ChooseResults
 
 
 class MuxVideoChooserViewSet(ChooserViewSet):
-    model = MuxVideo
+    model = get_video_model()
     icon = "media"
     choose_one_text = "Choose a video"
     choose_another_text = "Choose another video"

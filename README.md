@@ -8,6 +8,8 @@ local record of each Mux asset, and use them in Wagtail pages.
 - A **chooser** for foreign keys and a **StreamField block**.
 - A `{% mux_player %}` template tag.
 - **Public or signed playback**, set per video and changeable later.
+- A **poster time** per video, and audio-only files played as audio.
+- A **swappable video model**, so a site can add its own fields.
 - A **webhook** endpoint that checks Mux's signature, and a `mux_sync` command
   for catching up.
 
@@ -73,6 +75,18 @@ Mux. When Mux has finished processing, the video shows as *Ready*.
 Without a webhook (on a laptop, say) the upload page asks Mux for progress
 itself, and the edit screen has a **Check with Mux** button.
 
+Each video records the name of the uploaded file and who added it. A file
+with no picture is marked audio-only and gets an audio player.
+
+On the edit screen:
+
+- **Title**: changing it also relabels the asset in the Mux dashboard.
+- **Poster time**: the second of the video to use as its still image. It is
+  saved to the asset at Mux as well, so the Mux dashboard and players
+  elsewhere show the same frame.
+- **Collection**: for filing and filtering videos. Permissions are for all
+  videos, not per collection.
+
 ## Using videos in pages
 
 A foreign key gets the chooser automatically:
@@ -82,11 +96,12 @@ from wagtail.admin.panels import FieldPanel
 from wagtail.fields import StreamField
 from wagtail.models import Page
 from wagtail_mux.blocks import MuxVideoChooserBlock
+from wagtail_mux.models import get_video_model_string
 
 
 class ConcertPage(Page):
     video = models.ForeignKey(
-        "wagtail_mux.MuxVideo",
+        get_video_model_string(),
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
@@ -138,10 +153,40 @@ Signed playback controls who can fetch the video; it is the page that decides
 who gets a token. Put the page behind Wagtail's page privacy, or your own
 check, if only some people should watch.
 
+## Adding your own fields
+
+The built-in model holds what Mux needs and little else. What a video means
+on a page (a caption, who is in it, whether to show it) usually belongs on
+the page. For fields that belong to the video itself, make your own model:
+
+```python
+# myapp/models.py
+from wagtail_mux.models import AbstractMuxVideo
+
+
+class Video(AbstractMuxVideo):
+    credit = models.CharField(max_length=255, blank=True)
+
+    admin_create_form_fields = AbstractMuxVideo.admin_create_form_fields + ["credit"]
+    admin_edit_form_fields = AbstractMuxVideo.admin_edit_form_fields + ["credit"]
+```
+
+```python
+# settings.py
+WAGTAIL_MUX_VIDEO_MODEL = "myapp.Video"
+```
+
+Decide this before you have videos: changing the setting later does not move
+existing records. Everywhere else, refer to the model with
+`get_video_model()` or, in foreign keys, `get_video_model_string()`, both
+from `wagtail_mux.models`. The built-in model's table is still created, and
+stays empty.
+
 ## Settings
 
 | Setting | Default | |
 |---|---|---|
+| `WAGTAIL_MUX_VIDEO_MODEL` | `"wagtail_mux.MuxVideo"` | Your own video model, if you have one. |
 | `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET` | | API access token. |
 | `MUX_WEBHOOK_SECRET` | | Webhooks are refused (503) without it. |
 | `MUX_SIGNING_KEY_ID`, `MUX_SIGNING_PRIVATE_KEY` | | For signed playback. The key may be base64 or PEM. |
@@ -187,11 +232,25 @@ pip install -e ".[testing]"
 pytest
 ```
 
-The tests never contact Mux. `tests/` is also a small Wagtail project for
-trying the admin by hand:
+The tests never contact Mux. The test project uses a video model of its own;
+to run against the built-in one as well:
+
+```bash
+WAGTAIL_MUX_TEST_MODEL=wagtail_mux.MuxVideo pytest
+```
+
+`tests/` is also a small Wagtail project for trying the admin by hand:
 
 ```bash
 python manage.py migrate
 python manage.py createsuperuser
 MUX_TOKEN_ID=... MUX_TOKEN_SECRET=... python manage.py runserver
 ```
+
+To receive webhooks on a laptop, Mux's CLI can forward them, signed:
+
+```bash
+npx @mux/cli webhooks listen --forward-to http://localhost:8000/mux/webhook/
+```
+
+It prints the signing secret to use as `MUX_WEBHOOK_SECRET`.

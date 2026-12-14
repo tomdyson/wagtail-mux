@@ -33,7 +33,9 @@ def mux_player(video, **options):
         "video": video,
         "tokens": tokens,
         # A signed video carries its poster time inside the thumbnail token.
-        "thumbnail_time": None if tokens else video.thumbnail_time,
+        "thumbnail_time": (
+            None if tokens or video.audio_only else video.thumbnail_time
+        ),
         "attributes": _attributes(options),
     }
 

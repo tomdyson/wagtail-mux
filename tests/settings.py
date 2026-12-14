@@ -90,6 +90,10 @@ WAGTAILSEARCH_BACKENDS = {
     "default": {"BACKEND": "wagtail.search.backends.database"}
 }
 
+# The test project swaps in its own video model, as a site might. Set
+# WAGTAIL_MUX_TEST_MODEL=wagtail_mux.MuxVideo to run against the built-in one.
+WAGTAIL_MUX_VIDEO_MODEL = os.environ.get("WAGTAIL_MUX_TEST_MODEL", "testapp.CustomVideo")
+
 MUX_TOKEN_ID = os.environ.get("MUX_TOKEN_ID")
 MUX_TOKEN_SECRET = os.environ.get("MUX_TOKEN_SECRET")
 MUX_WEBHOOK_SECRET = os.environ.get("MUX_WEBHOOK_SECRET")

@@ -41,6 +41,21 @@ def test_signed_video_renders_tokens_for_video_poster_and_storyboard(
     assert jwt.decode(thumbnail, public_key, algorithms=["RS256"], audience="t")["time"] == 30
 
 
+def test_audio_only_video_renders_an_audio_player(ready_video, signed_video):
+    ready_video.audio_only = True
+    ready_video.thumbnail_time = 5
+    html = render("{% mux_player video %}", video=ready_video)
+    assert " audio " in html
+    assert "aspect-ratio" not in html
+    assert "thumbnail-time" not in html
+
+    signed_video.audio_only = True
+    html = render("{% mux_player video %}", video=signed_video)
+    assert "playback-token=" in html
+    assert "thumbnail-token" not in html
+    assert "storyboard-token" not in html
+
+
 def test_public_video_poster_time_is_an_attribute(ready_video):
     ready_video.thumbnail_time = 12.5
     html = render("{% mux_player video %}", video=ready_video)

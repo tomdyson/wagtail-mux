@@ -2,7 +2,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from wagtail_mux import client, services
 from wagtail_mux.conf import get_setting
-from wagtail_mux.models import MuxVideo
+from wagtail_mux.models import get_video_model
 
 
 class Command(BaseCommand):
@@ -29,6 +29,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        videos = get_video_model()._default_manager
         allow_import = options["import_unknown"]
         if allow_import is None:
             allow_import = get_setting("MUX_IMPORT_UNKNOWN_ASSETS")
@@ -47,13 +48,13 @@ class Command(BaseCommand):
                     updated += 1
 
             # Uploads whose asset we haven't heard about yet.
-            waiting = MuxVideo.objects.filter(asset_id="").exclude(upload_id="")
+            waiting = videos.filter(asset_id="").exclude(upload_id="")
             for video in waiting:
                 services.refresh_video(video)
         except client.ApiException as e:
             raise CommandError(f"Mux returned an error: {e}") from e
 
-        missing = MuxVideo.objects.exclude(asset_id="").exclude(asset_id__in=seen)
+        missing = videos.exclude(asset_id="").exclude(asset_id__in=seen)
         self.stdout.write(
             f"{imported} imported, {updated} updated, {skipped} unknown assets left alone."
         )

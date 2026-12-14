@@ -24,8 +24,10 @@
         <dl class="w-mt-4" style="display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1.5rem;">
             <dt>Status</dt><dd>{{ video.get_status_display }}</dd>
             {% if video.duration_display %}<dt>Length</dt><dd>{{ video.duration_display }}</dd>{% endif %}
-            {% if video.resolution %}<dt>Resolution</dt><dd>{{ video.resolution }}{% if video.aspect_ratio %} ({{ video.aspect_ratio }}){% endif %}</dd>{% endif %}
-            {% if video.video_quality %}<dt>Quality</dt><dd>{{ video.video_quality }}</dd>{% endif %}
+            {% if video.audio_only %}<dt>Kind</dt><dd>Audio only</dd>
+            {% elif video.resolution %}<dt>Resolution</dt><dd>{{ video.resolution }}{% if video.aspect_ratio %} ({{ video.aspect_ratio }}){% endif %}</dd>{% endif %}
+            {% if video.source_filename %}<dt>File</dt><dd>{{ video.source_filename }}</dd>{% endif %}
+            <dt>Added</dt><dd>{{ video.created_at|date:"j F Y" }}{% if video.uploaded_by_user %} by {{ video.uploaded_by_user }}{% endif %}</dd>
             {% if video.asset_id %}<dt>Mux asset</dt><dd><code>{{ video.asset_id }}</code></dd>{% endif %}
         </dl>
 

@@ -14,7 +14,7 @@ from wagtail.admin.views.generic.permissions import PermissionCheckedMixin
 
 from . import client, services
 from .conf import get_setting
-from .models import MuxVideo
+from .models import get_video_model
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +51,10 @@ class CreateView(generic.CreateView):
     success_message = None
     upload_url_name = None
 
+    def save_instance(self):
+        self.form.instance.uploaded_by_user = self.request.user
+        return super().save_instance()
+
     def get_success_url(self):
         return reverse(self.upload_url_name, args=[self.object.pk])
 
@@ -62,24 +66,41 @@ class EditView(generic.EditView):
     def save_instance(self):
         # Compare with what is stored, rather than trusting the form's idea of
         # what changed: this decides whether playback IDs are altered at Mux.
-        stored_policy = (
-            MuxVideo.objects.filter(pk=self.form.instance.pk)
-            .values_list("playback_policy", flat=True)
+        stored = (
+            get_video_model()
+            ._default_manager.filter(pk=self.form.instance.pk)
+            .values("playback_policy", "title", "thumbnail_time")
             .first()
-        )
+        ) or {}
         video = super().save_instance()
-        policy_changed = video.playback_policy != stored_policy
-        if policy_changed and video.asset_id:
-            try:
-                services.set_playback_policy(video)
-            except MUX_ERRORS as e:
-                logger.exception("Could not change playback policy at Mux")
-                messages.error(
-                    self.request,
-                    "The playback setting was saved here but not changed at Mux. "
-                    + describe_error(e),
-                )
+        if not video.asset_id:
+            return video
+        if video.playback_policy != stored.get("playback_policy"):
+            self.tell_mux(
+                services.set_playback_policy,
+                video,
+                "The playback setting was saved here but not changed at Mux.",
+            )
+        if video.title != stored.get("title"):
+            self.tell_mux(
+                services.push_title,
+                video,
+                "The new title was saved here but not sent to Mux.",
+            )
+        if video.thumbnail_time != stored.get("thumbnail_time"):
+            self.tell_mux(
+                services.push_thumbnail_time,
+                video,
+                "The poster time was saved here but Mux did not accept it.",
+            )
         return video
+
+    def tell_mux(self, action, video, failure):
+        try:
+            action(video)
+        except MUX_ERRORS as e:
+            logger.exception("%s", failure)
+            messages.error(self.request, f"{failure} {describe_error(e)}")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -125,13 +146,13 @@ class DeleteView(generic.DeleteView):
 class VideoActionMixin(PermissionCheckedMixin):
     """Shared by the views below, which act on one existing video."""
 
-    model = MuxVideo
+    model = None  # Supplied by the viewset: the video model in use.
     any_permission_required = ["add", "change"]
     index_url_name = None
     edit_url_name = None
 
     def get_video(self):
-        return get_object_or_404(MuxVideo, pk=self.kwargs["pk"])
+        return get_object_or_404(self.model, pk=self.kwargs["pk"])
 
     def get_edit_url(self, video):
         return reverse(self.edit_url_name, args=[video.pk])
@@ -205,6 +226,10 @@ class StatusView(VideoActionMixin, View):
 
     def post(self, request, *args, **kwargs):
         video = self.get_video()
+        filename = request.POST.get("filename", "").strip()
+        if filename and not video.source_filename:
+            video.source_filename = filename[:255]
+            video.save(update_fields=["source_filename", "updated_at"])
         if not video.is_ready:
             try:
                 services.refresh_video(video)

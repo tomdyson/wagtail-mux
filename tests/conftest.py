@@ -4,7 +4,9 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from wagtail_mux.models import MuxVideo
+import mux_python
+
+from wagtail_mux.models import get_video_model
 
 WEBHOOK_SECRET = "whsec-test"
 SIGNING_KEY_ID = "test-key-id"
@@ -41,11 +43,21 @@ def mux_settings(settings, private_pem):
     return settings
 
 
+@pytest.fixture(autouse=True)
+def no_calls_to_mux(monkeypatch):
+    """A test that forgets to stand in for Mux fails here, not on the network."""
+
+    def refuse(self, resource_path, method, *args, **kwargs):
+        raise AssertionError(f"A test tried to reach Mux: {method} {resource_path}")
+
+    monkeypatch.setattr(mux_python.ApiClient, "call_api", refuse)
+
+
 @pytest.fixture
 def make_video(db):
     def make(**kwargs):
         kwargs.setdefault("title", "Purcell chaconne")
-        return MuxVideo.objects.create(**kwargs)
+        return get_video_model().objects.create(**kwargs)
 
     return make
 
@@ -53,7 +65,7 @@ def make_video(db):
 @pytest.fixture
 def ready_video(make_video):
     return make_video(
-        status=MuxVideo.Status.READY,
+        status="ready",
         asset_id="asset-1",
         public_playback_id="public-1",
         duration=312.4,
@@ -66,8 +78,8 @@ def ready_video(make_video):
 def signed_video(make_video):
     return make_video(
         title="Signed video",
-        status=MuxVideo.Status.READY,
-        playback_policy=MuxVideo.PlaybackPolicy.SIGNED,
+        status="ready",
+        playback_policy="signed",
         asset_id="asset-2",
         signed_playback_id="signed-2",
         duration=60,
@@ -83,9 +95,8 @@ def asset_payload(**overrides):
         "duration": 312.4,
         "aspect_ratio": "16:9",
         "resolution_tier": "1080p",
-        "max_stored_resolution": "HD",
-        "video_quality": "basic",
         "created_at": "1792350000",
+        "tracks": [{"type": "video", "id": "t1"}, {"type": "audio", "id": "t2"}],
         "playback_ids": [{"id": "public-1", "policy": "public"}],
     }
     asset.update(overrides)

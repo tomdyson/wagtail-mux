@@ -8,9 +8,11 @@ from django.urls import reverse
 
 from wagtail_mux import client as mux_client
 from wagtail_mux import services
-from wagtail_mux.models import MuxVideo
+from wagtail_mux.models import get_video_model
 
 from .conftest import asset_payload
+
+MuxVideo = get_video_model()
 
 
 @pytest.fixture
@@ -22,6 +24,20 @@ def admin(client, db):
 
 def url(name, *args):
     return reverse(f"mux_videos:{name}", args=args)
+
+
+def form(**fields):
+    """What the add and edit forms post."""
+    from wagtail.models import Collection
+
+    data = {
+        "title": "Purcell chaconne",
+        "playback_policy": "public",
+        "thumbnail_time": "",
+        "collection": Collection.get_first_root_node().pk,
+    }
+    data.update(fields)
+    return data
 
 
 # Listing
@@ -55,20 +71,17 @@ def test_menu_has_a_videos_item(admin):
 
 
 def test_add_creates_a_waiting_video_and_goes_to_the_upload_page(admin):
-    response = admin.post(
-        url("add"), {"title": "Choros no.1", "playback_policy": "public", "tags": ""}
-    )
+    response = admin.post(url("add"), form(title="Choros no.1"))
     video = MuxVideo.objects.get()
     assert response.status_code == 302
     assert response.url == url("upload", video.pk)
     assert (video.title, video.status, video.asset_id) == ("Choros no.1", "waiting", "")
+    assert video.uploaded_by_user.username == "admin"
 
 
 def test_signed_policy_needs_a_signing_key(admin, settings):
     settings.MUX_SIGNING_PRIVATE_KEY = None
-    response = admin.post(
-        url("add"), {"title": "Private", "playback_policy": "signed", "tags": ""}
-    )
+    response = admin.post(url("add"), form(title="Private", playback_policy="signed"))
     assert response.status_code == 200
     assert "MUX_SIGNING_KEY_ID" in response.content.decode()
     assert not MuxVideo.objects.exists()
@@ -195,13 +208,7 @@ def test_edit_page_offers_upload_for_a_waiting_video(admin, make_video):
 def test_changing_policy_on_edit_changes_it_at_mux(admin, ready_video):
     with mock.patch.object(services, "set_playback_policy") as set_policy:
         response = admin.post(
-            url("edit", ready_video.pk),
-            {
-                "title": "Purcell chaconne",
-                "playback_policy": "signed",
-                "thumbnail_time": "",
-                "tags": "",
-            },
+            url("edit", ready_video.pk), form(playback_policy="signed")
         )
     assert response.status_code == 302
     set_policy.assert_called_once()
@@ -209,22 +216,78 @@ def test_changing_policy_on_edit_changes_it_at_mux(admin, ready_video):
     assert ready_video.playback_policy == "signed"
 
 
-def test_editing_the_title_alone_does_not_call_mux(admin, ready_video):
-    with mock.patch.object(services, "set_playback_policy") as set_policy:
-        admin.post(
-            url("edit", ready_video.pk),
-            {
-                "title": "Chaconne in G minor",
-                "playback_policy": "public",
-                "thumbnail_time": "12.5",
-                "tags": "purcell, baroque",
-            },
-        )
+def test_saving_without_changes_calls_mux_for_nothing(admin, ready_video):
+    response = admin.post(url("edit", ready_video.pk), form())
+    assert response.status_code == 302
+    # no_calls_to_mux would have failed this test had anything been sent.
+
+
+def test_changing_the_title_relabels_the_asset_at_mux(admin, ready_video):
+    with (
+        mock.patch.object(mux_client, "update_asset_meta") as update_meta,
+        mock.patch.object(services, "set_playback_policy") as set_policy,
+    ):
+        admin.post(url("edit", ready_video.pk), form(title="Chaconne in G minor"))
     set_policy.assert_not_called()
+    update_meta.assert_called_once()
+    assert update_meta.call_args.args[0].title == "Chaconne in G minor"
+
+
+def test_title_of_a_video_with_no_asset_stays_local(admin, make_video):
+    video = make_video()
+    admin.post(url("edit", video.pk), form(title="Renamed before upload"))
+    video.refresh_from_db()
+    assert video.title == "Renamed before upload"
+
+
+def test_setting_and_clearing_the_poster_time_tells_mux(admin, ready_video):
+    with mock.patch.object(mux_client, "set_thumbnail_time") as set_time:
+        admin.post(url("edit", ready_video.pk), form(thumbnail_time="12.5"))
+        admin.post(url("edit", ready_video.pk), form(thumbnail_time=""))
+    assert set_time.call_args_list == [
+        mock.call("asset-1", 12.5),
+        mock.call("asset-1", None),
+    ]
     ready_video.refresh_from_db()
-    assert ready_video.title == "Chaconne in G minor"
+    assert ready_video.thumbnail_time is None
+
+
+def test_poster_time_must_fall_inside_the_video(admin, ready_video):
+    response = admin.post(url("edit", ready_video.pk), form(thumbnail_time="400"))
+    assert response.status_code == 200
+    assert "must fall inside the video" in response.content.decode()
+    ready_video.refresh_from_db()
+    assert ready_video.thumbnail_time is None
+
+
+def test_poster_time_is_kept_here_even_if_mux_refuses_it(admin, ready_video):
+    with mock.patch.object(
+        mux_client, "set_thumbnail_time", side_effect=mux_client.ApiException(status=400)
+    ):
+        response = admin.post(
+            url("edit", ready_video.pk), form(thumbnail_time="12.5"), follow=True
+        )
+    assert "Mux did not accept it" in response.content.decode()
+    ready_video.refresh_from_db()
     assert ready_video.thumbnail_time == 12.5
-    assert sorted(t.name for t in ready_video.tags.all()) == ["baroque", "purcell"]
+
+
+def test_poster_time_waits_while_the_video_is_still_processing(admin, make_video):
+    video = make_video(asset_id="asset-1", status="preparing")
+    with mock.patch.object(mux_client, "set_thumbnail_time") as set_time:
+        admin.post(url("edit", video.pk), form(thumbnail_time="3"))
+    set_time.assert_not_called()
+    video.refresh_from_db()
+    assert video.thumbnail_time == 3
+
+
+def test_edit_page_shows_where_the_video_came_from(admin, ready_video):
+    ready_video.source_filename = "03 Lachrimae Pavane - Dowland.mov"
+    ready_video.uploaded_by_user = get_user_model().objects.get(username="admin")
+    ready_video.save()
+    html = admin.get(url("edit", ready_video.pk)).content.decode()
+    assert "03 Lachrimae Pavane - Dowland.mov" in html
+    assert "by admin" in html
 
 
 def test_refresh_button_checks_with_mux(admin, ready_video):
@@ -235,6 +298,78 @@ def test_refresh_button_checks_with_mux(admin, ready_video):
     assert response.url == url("edit", ready_video.pk)
     ready_video.refresh_from_db()
     assert ready_video.duration == 400
+
+
+# Remembering the uploaded file's name
+
+
+def test_status_post_records_the_file_name_once(admin, make_video):
+    video = make_video(upload_id="upload-1")
+    waiting = {"id": "upload-1", "status": "waiting"}
+    with mock.patch.object(mux_client, "get_direct_upload", return_value=waiting):
+        admin.post(url("status", video.pk), {"filename": "01 Choros no.1.mov"})
+        admin.post(url("status", video.pk), {"filename": "something-else.mov"})
+    video.refresh_from_db()
+    assert video.source_filename == "01 Choros no.1.mov"
+
+
+def test_upload_page_sends_the_file_name(admin, make_video):
+    with mock.patch.object(
+        mux_client, "create_direct_upload", return_value={"id": "u", "url": "https://up"}
+    ):
+        html = admin.get(url("upload", make_video().pk)).content.decode()
+    assert "uploadstart" in html
+    assert "filename: file.name" in html
+
+
+# A site's own video model
+
+
+custom_model = pytest.mark.skipif(
+    MuxVideo._meta.label != "testapp.CustomVideo",
+    reason="needs the test project's custom video model",
+)
+
+
+def test_everything_uses_the_configured_model(admin, settings):
+    from wagtail_mux.viewsets import mux_video_chooser_viewset, mux_video_viewset
+
+    assert MuxVideo._meta.label == settings.WAGTAIL_MUX_VIDEO_MODEL
+    assert mux_video_viewset.model is MuxVideo
+    assert mux_video_chooser_viewset.model is MuxVideo
+
+
+@custom_model
+def test_custom_model_fields_are_on_both_forms(admin, ready_video):
+    assert 'name="credit"' in admin.get(url("add")).content.decode()
+    assert 'name="credit"' in admin.get(url("edit", ready_video.pk)).content.decode()
+    admin.post(url("add"), form(title="With a credit", credit="Filmed by Tom"))
+    assert MuxVideo.objects.get(title="With a credit").credit == "Filmed by Tom"
+
+
+@custom_model
+def test_webhooks_import_into_the_custom_model(db):
+    video, created = services.sync_asset(asset_payload(id="asset-custom"))
+    assert created
+    assert type(video).__name__ == "CustomVideo"
+
+
+# Collections
+
+
+def test_videos_can_be_filed_and_filtered_by_collection(admin, ready_video, make_video):
+    from wagtail.models import Collection
+
+    concerts = Collection.get_first_root_node().add_child(name="Concerts")
+    filed = make_video(title="Filed away", collection=concerts)
+    html = admin.get(url("index"), {"collection": concerts.pk}).content.decode()
+    assert "Filed away" in html
+    assert "Purcell chaconne" not in html
+    assert 'name="collection"' in admin.get(url("edit", ready_video.pk)).content.decode()
+    admin.post(url("edit", ready_video.pk), form(collection=concerts.pk))
+    ready_video.refresh_from_db()
+    assert ready_video.collection == concerts
+    assert filed.collection == concerts
 
 
 # Deleting
@@ -354,3 +489,10 @@ def test_page_editor_uses_the_chooser_for_field_and_block(admin):
     assert response.status_code == 200
     assert reverse("mux_video_chooser:choose") in html
     assert "Choose a video" in html
+
+
+def test_collection_field_is_hidden_when_there_is_only_one(admin, ready_video):
+    assert 'name="collection"' not in admin.get(url("add")).content.decode()
+    response = admin.post(url("add"), {"title": "No collection posted", "playback_policy": "public"})
+    assert response.status_code == 302
+    assert MuxVideo.objects.get(title="No collection posted").collection.is_root()

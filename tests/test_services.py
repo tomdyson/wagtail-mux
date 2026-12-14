@@ -5,9 +5,11 @@ import pytest
 from django.core.management import call_command
 
 from wagtail_mux import client, services
-from wagtail_mux.models import MuxVideo
+from wagtail_mux.models import get_video_model
 
 from .conftest import asset_payload
+
+MuxVideo = get_video_model()
 
 
 @pytest.fixture
@@ -22,6 +24,8 @@ def mux(monkeypatch):
         "delete_asset",
         "create_playback_id",
         "delete_playback_id",
+        "update_asset_meta",
+        "set_thumbnail_time",
     ):
         monkeypatch.setattr(client, name, getattr(api, name))
     return api
@@ -51,6 +55,7 @@ def test_direct_upload_request_carries_title_policy_and_passthrough(
     assert asset_settings.passthrough == str(video.uid)
     assert asset_settings.playback_policies == ["signed"]
     assert asset_settings.meta.title == "Tango en Skai"
+    assert asset_settings.meta.external_id == str(video.uid)
     assert asset_settings.video_quality == "plus"
     assert not asset_settings.test
 
@@ -184,6 +189,77 @@ def test_policy_that_already_matches_makes_no_changes_at_mux(ready_video, mux):
     services.set_playback_policy(ready_video)
     mux.create_playback_id.assert_not_called()
     mux.delete_playback_id.assert_not_called()
+
+
+# Title and poster time at Mux
+
+
+def test_title_is_sent_as_asset_metadata(ready_video, monkeypatch):
+    assets_api = mock.Mock()
+    monkeypatch.setattr(client, "_assets_api", lambda: assets_api)
+    ready_video.title = "Chaconne in G minor"
+    services.push_title(ready_video)
+    asset_id, request = assets_api.update_asset.call_args.args
+    assert asset_id == "asset-1"
+    assert request.meta.title == "Chaconne in G minor"
+    assert request.meta.external_id == str(ready_video.uid)
+
+
+def test_poster_time_is_set_with_a_patch_and_cleared_with_a_delete(monkeypatch):
+    api_client = mock.Mock()
+    monkeypatch.setattr(client, "_api_client", lambda: api_client)
+
+    client.set_thumbnail_time("asset-1", 12.5)
+    path, method = api_client.call_api.call_args.args
+    options = api_client.call_api.call_args.kwargs
+    assert (path, method) == ("/video/v1/assets/{ASSET_ID}", "PATCH")
+    assert options["path_params"] == {"ASSET_ID": "asset-1"}
+    assert options["body"] == {"thumbnail_time": 12.5}
+    assert options["auth_settings"] == ["accessToken"]
+
+    client.set_thumbnail_time("asset-1", None)
+    path, method = api_client.call_api.call_args.args
+    assert (path, method) == ("/video/v1/assets/{ASSET_ID}/thumbnail-time", "DELETE")
+    assert "body" not in api_client.call_api.call_args.kwargs
+
+
+def test_poster_time_is_only_pushed_for_a_ready_video(make_video, ready_video, mux):
+    assert services.push_thumbnail_time(make_video(asset_id="a", status="preparing")) is False
+    assert services.push_thumbnail_time(make_video(title="No asset")) is False
+    mux.set_thumbnail_time.assert_not_called()
+    ready_video.thumbnail_time = 4
+    assert services.push_thumbnail_time(ready_video) is True
+    mux.set_thumbnail_time.assert_called_once_with("asset-1", 4)
+
+
+def test_poster_time_set_at_mux_is_copied_here(ready_video):
+    services.apply_asset(ready_video, asset_payload(thumbnail_time=12.67))
+    ready_video.refresh_from_db()
+    assert ready_video.thumbnail_time == 12.67
+    # Mux leaves the field out when it is unset; that must not wipe ours.
+    services.apply_asset(ready_video, asset_payload())
+    assert ready_video.thumbnail_time == 12.67
+
+
+# Audio-only assets
+
+
+def test_asset_with_no_video_track_is_marked_audio_only(make_video):
+    video = make_video(asset_id="asset-1", status="preparing")
+    services.apply_asset(
+        video, asset_payload(tracks=[{"type": "audio", "id": "t1"}], aspect_ratio=None)
+    )
+    assert video.audio_only is True
+    assert video.get_thumbnail_url() == ""
+    assert video.admin_thumbnail() == "Audio"
+
+
+def test_audio_only_is_not_guessed_before_the_asset_is_ready(make_video):
+    video = make_video(asset_id="asset-1", status="preparing")
+    services.apply_asset(
+        video, asset_payload(status="preparing", tracks=[{"type": "audio"}])
+    )
+    assert video.audio_only is False
 
 
 # Importing

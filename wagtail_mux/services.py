@@ -1,4 +1,4 @@
-"""Keeping MuxVideo records in step with Mux.
+"""Keeping video records in step with Mux.
 
 Asset data arrives as a dict from two places, the API and webhooks, and both
 go through ``apply_asset``.
@@ -12,15 +12,19 @@ from django.db import IntegrityError, transaction
 
 from . import client
 from .conf import get_setting
-from .models import MuxVideo
+from .models import PlaybackPolicy, VideoStatus, get_video_model
 
 logger = logging.getLogger(__name__)
 
 ASSET_STATUSES = {
-    "preparing": MuxVideo.Status.PREPARING,
-    "ready": MuxVideo.Status.READY,
-    "errored": MuxVideo.Status.ERRORED,
+    "preparing": VideoStatus.PREPARING,
+    "ready": VideoStatus.READY,
+    "errored": VideoStatus.ERRORED,
 }
+
+
+def _videos():
+    return get_video_model()._default_manager
 
 
 def _policy(playback_id):
@@ -33,12 +37,12 @@ def find_video(asset=None, upload_id=None):
     asset = asset or {}
     asset_id = asset.get("id")
     if asset_id:
-        video = MuxVideo.objects.filter(asset_id=asset_id).first()
+        video = _videos().filter(asset_id=asset_id).first()
         if video:
             return video
     upload_id = upload_id or asset.get("upload_id")
     if upload_id:
-        video = MuxVideo.objects.filter(upload_id=upload_id, asset_id="").first()
+        video = _videos().filter(upload_id=upload_id, asset_id="").first()
         if video:
             return video
     passthrough = asset.get("passthrough")
@@ -47,7 +51,7 @@ def find_video(asset=None, upload_id=None):
             uid = uuid.UUID(str(passthrough))
         except ValueError:
             return None
-        return MuxVideo.objects.filter(uid=uid, asset_id="").first()
+        return _videos().filter(uid=uid, asset_id="").first()
     return None
 
 
@@ -72,15 +76,18 @@ def apply_asset(video, asset, save=True):
         video.duration = float(asset["duration"])
     if asset.get("aspect_ratio"):
         video.aspect_ratio = asset["aspect_ratio"]
-    resolution = asset.get("resolution_tier") or asset.get("max_stored_resolution")
-    if resolution:
-        video.resolution = resolution
-    if asset.get("video_quality"):
-        video.video_quality = asset["video_quality"]
+    if asset.get("resolution_tier"):
+        video.resolution = asset["resolution_tier"]
+    if asset.get("thumbnail_time") is not None:
+        # Set in the Mux dashboard, or by a Mux Robots job.
+        video.thumbnail_time = float(asset["thumbnail_time"])
+    tracks = asset.get("tracks")
+    if tracks and video.status == VideoStatus.READY:
+        video.audio_only = not any(t.get("type") == "video" for t in tracks)
 
     errors = asset.get("errors") or {}
     messages = errors.get("messages") or []
-    if video.status == MuxVideo.Status.ERRORED:
+    if video.status == VideoStatus.ERRORED:
         video.error_message = "; ".join(messages) or errors.get("type") or "Unknown"
     else:
         video.error_message = ""
@@ -100,13 +107,15 @@ def _created_at(asset):
 def import_asset(asset):
     """Make a record for an asset this site did not upload."""
     meta = asset.get("meta") or {}
-    video = MuxVideo(title=meta.get("title") or f"Mux asset {asset['id'][:8]}")
+    video = get_video_model()(
+        title=meta.get("title") or f"Mux asset {asset['id'][:8]}"
+    )
     apply_asset(video, asset, save=False)
     # Follow the asset: a signed-only asset can't be played as public.
     if video.signed_playback_id and not video.public_playback_id:
-        video.playback_policy = MuxVideo.PlaybackPolicy.SIGNED
+        video.playback_policy = PlaybackPolicy.SIGNED
     elif video.public_playback_id:
-        video.playback_policy = MuxVideo.PlaybackPolicy.PUBLIC
+        video.playback_policy = PlaybackPolicy.PUBLIC
     created_at = _created_at(asset)
     if created_at:
         video.created_at = created_at
@@ -115,7 +124,7 @@ def import_asset(asset):
             video.save()
     except IntegrityError:
         # Another request imported the same asset a moment ago.
-        video = MuxVideo.objects.get(asset_id=asset["id"])
+        video = _videos().get(asset_id=asset["id"])
         apply_asset(video, asset)
     return video
 
@@ -144,8 +153,8 @@ def link_upload(upload):
     if not (video and asset_id):
         return None
     video.asset_id = asset_id
-    if video.status == MuxVideo.Status.WAITING:
-        video.status = MuxVideo.Status.PREPARING
+    if video.status == VideoStatus.WAITING:
+        video.status = VideoStatus.PREPARING
     video.save()
     return video
 
@@ -154,7 +163,7 @@ def delete_for_asset(asset_id):
     """The asset has gone from Mux: remove its record. Returns how many went."""
     if not asset_id:
         return 0
-    videos = list(MuxVideo.objects.filter(asset_id=asset_id))
+    videos = list(_videos().filter(asset_id=asset_id))
     for video in videos:
         video.delete()
     return len(videos)
@@ -194,13 +203,13 @@ def refresh_video(video):
             upload = {}
         if upload.get("asset_id"):
             video.asset_id = upload["asset_id"]
-            video.status = MuxVideo.Status.PREPARING
+            video.status = VideoStatus.PREPARING
             video.save()
     if video.asset_id:
         try:
             asset = client.get_asset(video.asset_id)
         except client.NotFoundException:
-            video.status = MuxVideo.Status.ERRORED
+            video.status = VideoStatus.ERRORED
             video.error_message = "This asset no longer exists at Mux."
             video.save()
             return video
@@ -221,9 +230,28 @@ def set_playback_policy(video):
     playback_ids = list(asset.get("playback_ids") or [])
     if not any(_policy(p) == wanted for p in playback_ids):
         playback_ids.append(client.create_playback_id(video.asset_id, wanted))
-    if wanted == MuxVideo.PlaybackPolicy.SIGNED:
+    if wanted == PlaybackPolicy.SIGNED:
         for playback_id in [p for p in playback_ids if _policy(p) == "public"]:
             client.delete_playback_id(video.asset_id, playback_id["id"])
             playback_ids.remove(playback_id)
     asset["playback_ids"] = playback_ids
     return apply_asset(video, asset)
+
+
+def push_title(video):
+    """Label the asset at Mux with the video's title."""
+    if video.asset_id:
+        client.update_asset_meta(video)
+
+
+def push_thumbnail_time(video):
+    """Make the video's poster time the asset's default still at Mux.
+
+    Thumbnails made by this package ask for the time themselves, so this is
+    for everything else: the Mux dashboard, and players elsewhere.
+    Returns False, having done nothing, if the asset isn't ready to take it.
+    """
+    if not (video.asset_id and video.is_ready) or video.audio_only:
+        return False
+    client.set_thumbnail_time(video.asset_id, video.thumbnail_time)
+    return True
