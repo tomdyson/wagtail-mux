@@ -80,3 +80,5 @@ pythonenv3.8/
 *.sqlite3
 /static/*
 /media/*
+# Editor swap files
+*.swp
