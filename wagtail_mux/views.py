@@ -7,6 +7,8 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.functional import cached_property
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 from django.views.generic import TemplateView, View
 from wagtail.admin import messages
 from wagtail.admin.views import generic
@@ -31,8 +33,8 @@ def describe_error(error):
         return str(error)
     status = getattr(error, "status", None)
     if status in (401, 403):
-        return "Mux refused the access token (MUX_TOKEN_ID and MUX_TOKEN_SECRET)."
-    return "Mux could not be reached or returned an error. Try again shortly."
+        return _("Mux refused the access token (MUX_TOKEN_ID and MUX_TOKEN_SECRET).")
+    return _("Mux could not be reached or returned an error. Try again shortly.")
 
 
 def cors_origin(request):
@@ -56,16 +58,14 @@ def video_state(video):
 
 def is_unsettled(video):
     """True while Mux is still working on the video or its captions."""
-    return (
-        video.status == VideoStatus.PREPARING
-        or (video.status == VideoStatus.WAITING and bool(video.upload_id))
-        or video.caption_status == CaptionStatus.PREPARING
-    )
+    return video.is_unsettled
 
 
 def status_payload(video, edit_url):
     return {
         "state": video_state(video),
+        # For a chosen video on a page form, which follows it until it is ready.
+        "preview": chooser_preview(video),
         "status": video.status,
         "status_display": video.get_status_display(),
         "error": video.error_message,
@@ -83,9 +83,9 @@ class CreateView(generic.CreateView):
     makes a video with no file, to be uploaded later.
     """
 
-    page_title = "Add a video"
-    submit_button_label = "Save without a file"
-    submit_button_active_label = "Saving…"
+    page_title = gettext_lazy("Add a video")
+    submit_button_label = gettext_lazy("Save without a file")
+    submit_button_active_label = gettext_lazy("Saving…")
     success_message = None
     upload_url_name = None
     status_url_name = None
@@ -119,8 +119,11 @@ class CreateView(generic.CreateView):
             logger.exception("Could not start a Mux upload")
             return JsonResponse(
                 {
-                    "error": "The video was added, but its upload could not be "
-                    f"started. {describe_error(e)} Open the video to try again.",
+                    "error": _(
+                        "The video was added, but its upload could not be "
+                        "started. %(reason)s Open the video to try again."
+                    )
+                    % {"reason": describe_error(e)},
                     **urls,
                 },
                 status=502,
@@ -130,7 +133,7 @@ class CreateView(generic.CreateView):
     def form_invalid(self, form):
         if self.is_upload_request:
             errors = {
-                (form.fields[name].label if name in form.fields else name): messages
+                str(form.fields[name].label if name in form.fields else name): messages
                 for name, messages in form.errors.items()
             }
             return JsonResponse({"errors": errors}, status=400)
@@ -201,10 +204,10 @@ class IndexView(generic.IndexView):
     @cached_property
     def columns(self):
         return [
-            PreviewColumn("preview", label="Preview"),
+            PreviewColumn("preview", label=_("Preview")),
             self._get_title_column("title"),
-            StatusColumn("status", label="Status", sort_key="status"),
-            CaptionsColumn("captions", label="Captions"),
+            StatusColumn("status", label=_("Status"), sort_key="status"),
+            CaptionsColumn("captions", label=_("Captions")),
             self._get_custom_column("playback_policy"),
             self._get_custom_column("created_at"),
         ]
@@ -231,7 +234,7 @@ class EditView(generic.EditView):
             self.tell_mux(
                 self.change_captions,
                 video,
-                "The captions setting was saved here but not changed at Mux.",
+                _("The captions setting was saved here but not changed at Mux."),
             )
         if not video.asset_id:
             return video
@@ -239,19 +242,19 @@ class EditView(generic.EditView):
             self.tell_mux(
                 services.set_playback_policy,
                 video,
-                "The playback setting was saved here but not changed at Mux.",
+                _("The playback setting was saved here but not changed at Mux."),
             )
         if video.title != stored.get("title"):
             self.tell_mux(
                 services.push_title,
                 video,
-                "The new title was saved here but not sent to Mux.",
+                _("The new title was saved here but not sent to Mux."),
             )
         if video.thumbnail_time != stored.get("thumbnail_time"):
             self.tell_mux(
                 services.push_thumbnail_time,
                 video,
-                "The poster time was saved here but Mux did not accept it.",
+                _("The poster time was saved here but Mux did not accept it."),
             )
         return video
 
@@ -259,8 +262,10 @@ class EditView(generic.EditView):
         if services.set_captions(video):
             messages.success(
                 self.request,
-                "Mux is writing the captions, which takes about a tenth of the "
-                "video's length. The transcript appears here when they are done.",
+                _(
+                    "Mux is writing the captions, which takes about a tenth of the "
+                    "video's length. The transcript appears here when they are done."
+                ),
             )
 
     def tell_mux(self, action, video, failure):
@@ -300,7 +305,7 @@ class DeleteView(generic.DeleteView):
     @property
     def confirmation_message(self):
         if self.deletes_asset:
-            return (
+            return _(
                 "Are you sure you want to delete this video? "
                 "It will also be deleted from Mux, which cannot be undone."
             )
@@ -317,7 +322,9 @@ class DeleteView(generic.DeleteView):
             except MUX_ERRORS as e:
                 logger.exception("Could not delete asset at Mux")
                 messages.error(
-                    self.request, "The video was not deleted. " + describe_error(e)
+                    self.request,
+                    _("The video was not deleted. %(reason)s")
+                    % {"reason": describe_error(e)},
                 )
                 return redirect(self.get_success_url())
         return super().form_valid(form)
@@ -342,7 +349,7 @@ class UploadView(VideoActionMixin, WagtailAdminTemplateMixin, TemplateView):
     """Step two of an upload: send the file straight from the browser to Mux."""
 
     template_name = "wagtail_mux/admin/upload.html"
-    page_title = "Upload"
+    page_title = gettext_lazy("Upload")
     header_icon = "upload"
     status_url_name = None
 
@@ -356,7 +363,7 @@ class UploadView(VideoActionMixin, WagtailAdminTemplateMixin, TemplateView):
             logger.exception("Could not start a Mux upload")
             self.error = describe_error(e)
         if self.upload_url is None and self.error is None:
-            messages.success(request, "This video already has a file.")
+            messages.success(request, _("This video already has a file."))
             return redirect(self.get_edit_url(self.video))
         return super().get(request, *args, **kwargs)
 
@@ -365,9 +372,9 @@ class UploadView(VideoActionMixin, WagtailAdminTemplateMixin, TemplateView):
 
     def get_breadcrumbs_items(self):
         return self.breadcrumbs_items + [
-            {"url": reverse(self.index_url_name), "label": "Videos"},
+            {"url": reverse(self.index_url_name), "label": _("Videos")},
             {"url": self.get_edit_url(self.video), "label": self.video.title},
-            {"url": "", "label": "Upload"},
+            {"url": "", "label": _("Upload")},
         ]
 
     def get_context_data(self, **kwargs):
@@ -429,5 +436,9 @@ class RefreshView(VideoActionMixin, View):
             logger.exception("Could not refresh a video from Mux")
             messages.error(request, describe_error(e))
         else:
-            messages.success(request, f"Checked with Mux: {video.get_status_display()}.")
+            messages.success(
+                request,
+                _("Checked with Mux: %(status)s.")
+                % {"status": video.get_status_display()},
+            )
         return redirect(self.get_edit_url(video))

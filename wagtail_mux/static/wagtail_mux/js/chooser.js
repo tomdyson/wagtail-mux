@@ -3,6 +3,9 @@
 (function () {
   if (!window.Chooser || window.MuxVideoChooser) return;
 
+  const FOLLOW_EVERY = 10 * 1000;
+  const FOLLOW_FOR = 30 * 60 * 1000;
+
   class MuxVideoChooser extends window.Chooser {
     initHTMLElements(id) {
       super.initHTMLElements(id);
@@ -16,14 +19,25 @@
         state.preview = {
           url: this.thumbnail.getAttribute('src') || '',
           note: this.note.textContent,
+          status_url: this.note.dataset.statusUrl || '',
         };
+        this.follow(state.id, state.preview);
       }
       return state;
     }
 
     renderState(newState) {
       super.renderState(newState);
-      const preview = newState.preview || {};
+      this.showPreview(newState.preview || {});
+      this.follow(newState.id, newState.preview || {});
+    }
+
+    renderEmptyState() {
+      super.renderEmptyState();
+      this.follow(null, {});
+    }
+
+    showPreview(preview) {
       if (preview.url) {
         this.thumbnail.setAttribute('src', preview.url);
         this.thumbnail.hidden = false;
@@ -32,6 +46,35 @@
         this.thumbnail.hidden = true;
       }
       this.note.textContent = preview.note || '';
+      this.note.dataset.statusUrl = preview.status_url || '';
+    }
+
+    // A video chosen while Mux is still working on it: ask how it is getting
+    // on every few seconds, and show its thumbnail and length when it is ready.
+    follow(id, preview) {
+      window.clearTimeout(this.followTimer);
+      this.following = id;
+      if (!id || !preview.status_url) return;
+      const startedAt = Date.now();
+      const csrf = document.querySelector('input[name=csrfmiddlewaretoken]');
+      const check = () => {
+        fetch(preview.status_url, {
+          method: 'POST',
+          headers: { 'X-CSRFToken': csrf ? csrf.value : '' },
+          credentials: 'same-origin',
+        })
+          .then((response) => (response.ok ? response.json() : Promise.reject(response)))
+          .then((data) => {
+            if (String(this.following) !== String(id) || !data.preview) return;
+            this.showPreview(data.preview);
+            if (data.preview.status_url && Date.now() - startedAt < FOLLOW_FOR) {
+              this.followTimer = window.setTimeout(check, FOLLOW_EVERY);
+            }
+          })
+          // No permission to ask, or the site is unreachable: leave it be.
+          .catch(() => {});
+      };
+      this.followTimer = window.setTimeout(check, FOLLOW_EVERY);
     }
   }
 

@@ -1,11 +1,11 @@
 {% extends "wagtailadmin/generic/edit.html" %}
-{% load static wagtailadmin_tags wagtail_mux_tags %}
+{% load i18n static wagtailadmin_tags wagtail_mux_tags wagtail_mux_admin_tags %}
 
 {% block before_form %}
-    <div class="mux-edit" data-mux-edit data-status-url="{{ status_url }}" data-watch="{{ watch|yesno:'true,false' }}" data-state="{{ state }}">
+    <div class="mux-edit" data-mux-edit data-status-url="{{ status_url }}" data-watch="{{ watch|yesno:'true,false' }}" data-state="{{ state }}" data-messages="{% mux_messages 'edit' %}">
         {% csrf_token %}
         <p class="help-block help-warning mux-changed" data-mux-changed hidden>
-            Mux has finished with this video. <a href="">Reload the page</a> to see it; anything you haven't saved will be lost.
+            {% blocktrans trimmed %}Mux has finished with this video. <a href="">Reload the page</a> to see it; anything you haven't saved will be lost.{% endblocktrans %}
         </p>
 
         <div class="mux-edit__media">
@@ -13,80 +13,80 @@
                 {% mux_player video %}
                 <div class="mux-edit__tools">
                     {% if not video.audio_only %}
-                        <button type="button" class="button button-small button-secondary" data-mux-poster hidden>Use this frame as the poster</button>
+                        <button type="button" class="button button-small button-secondary" data-mux-poster hidden>{% trans "Use this frame as the poster" %}</button>
                     {% endif %}
                     <span class="mux-edit__tools-note" data-mux-poster-note role="status"></span>
                 </div>
             {% elif upload_started %}
                 <div class="mux-edit__state">
                     {% icon name="spinner" %}
-                    <p><strong>Mux is receiving {{ video.source_filename }}.</strong></p>
-                    <p>This page will show the video when it is ready. If the upload was interrupted, <a href="{{ upload_url }}">upload the file again</a>.</p>
+                    <p><strong>{% blocktrans trimmed with name=video.source_filename %}Mux is receiving {{ name }}.{% endblocktrans %}</strong></p>
+                    <p>{% blocktrans trimmed %}This page will show the video when it is ready. If the upload was interrupted, <a href="{{ upload_url }}">upload the file again</a>.{% endblocktrans %}</p>
                 </div>
             {% elif video.status == "waiting" %}
                 <div class="mux-edit__state">
                     {% icon name="upload" %}
-                    <p>This video has no file yet.</p>
-                    <a href="{{ upload_url }}" class="button">Upload the file</a>
+                    <p>{% trans "This video has no file yet." %}</p>
+                    <a href="{{ upload_url }}" class="button">{% trans "Upload the file" %}</a>
                 </div>
             {% elif video.status == "preparing" %}
                 <div class="mux-edit__state">
                     {% icon name="spinner" %}
-                    <p><strong>Mux is processing this video.</strong></p>
-                    <p>It usually takes a minute or two. This page will show the video when it is ready; you can carry on editing or leave.</p>
+                    <p><strong>{% trans "Mux is processing this video." %}</strong></p>
+                    <p>{% trans "It usually takes a minute or two. This page will show the video when it is ready; you can carry on editing or leave." %}</p>
                 </div>
             {% elif video.status == "errored" %}
                 <div class="mux-edit__state mux-edit__state--errored">
                     {% icon name="warning" %}
-                    <p><strong>Mux could not process this video.</strong></p>
+                    <p><strong>{% trans "Mux could not process this video." %}</strong></p>
                     <p>{{ video.error_message }}</p>
                 </div>
             {% else %}
                 <div class="mux-edit__state">
                     {% icon name="warning" %}
-                    <p>This video is set to {{ video.playback_policy }} playback, but its Mux asset has no {{ video.playback_policy }} playback ID. Save the form with the playback setting you want.</p>
+                    <p>{% blocktrans trimmed with policy=video.playback_policy %}This video is set to {{ policy }} playback, but its Mux asset has no {{ policy }} playback ID. Save the form with the playback setting you want.{% endblocktrans %}</p>
                 </div>
             {% endif %}
         </div>
 
         <div class="mux-edit__facts">
             <dl class="mux-facts">
-                <dt>Status</dt>
+                <dt>{% trans "Status" %}</dt>
                 <dd>{% status video.get_status_display classname=status_class %}</dd>
-                {% if video.duration_display %}<dt>Length</dt><dd>{{ video.duration_display }}</dd>{% endif %}
-                {% if video.audio_only %}<dt>Kind</dt><dd>Audio only</dd>
-                {% elif video.resolution %}<dt>Resolution</dt><dd>{{ video.resolution }}{% if video.aspect_ratio %} ({{ video.aspect_ratio }}){% endif %}</dd>{% endif %}
+                {% if video.duration_display %}<dt>{% trans "Length" %}</dt><dd>{{ video.duration_display }}</dd>{% endif %}
+                {% if video.audio_only %}<dt>{% trans "Kind" %}</dt><dd>{% trans "Audio only" %}</dd>
+                {% elif video.resolution %}<dt>{% trans "Resolution" %}</dt><dd>{{ video.resolution }}{% if video.aspect_ratio %} ({{ video.aspect_ratio }}){% endif %}</dd>{% endif %}
                 {% if video.caption_language %}
-                    <dt>Captions</dt>
+                    <dt>{% trans "Captions" %}</dt>
                     <dd>
                         {{ caption_language_name }}:
-                        {% if video.caption_status == "ready" %}ready
-                        {% elif video.caption_status == "preparing" %}being written
-                        {% elif video.caption_status == "errored" %}failed ({{ video.caption_error }}). To try again, set Captions to "No captions", save, then choose the language again.
-                        {% else %}to be written once the video is ready
+                        {% if video.caption_status == "ready" %}{% trans "ready" %}
+                        {% elif video.caption_status == "preparing" %}{% trans "being written" %}
+                        {% elif video.caption_status == "errored" %}{% blocktrans trimmed with reason=video.caption_error %}failed ({{ reason }}). To try again, set Captions to "No captions", save, then choose the language again.{% endblocktrans %}
+                        {% else %}{% trans "to be written once the video is ready" %}
                         {% endif %}
                     </dd>
                 {% endif %}
-                {% if video.source_filename %}<dt>File</dt><dd>{{ video.source_filename }}</dd>{% endif %}
-                <dt>Added</dt><dd>{{ video.created_at|date:"j F Y" }}{% if video.uploaded_by_user %} by {{ video.uploaded_by_user }}{% endif %}</dd>
+                {% if video.source_filename %}<dt>{% trans "File" %}</dt><dd>{{ video.source_filename }}</dd>{% endif %}
+                <dt>{% trans "Added" %}</dt><dd>{% if video.uploaded_by_user %}{% blocktrans trimmed with date=video.created_at|date:"j F Y" user=video.uploaded_by_user %}{{ date }} by {{ user }}{% endblocktrans %}{% else %}{{ video.created_at|date:"j F Y" }}{% endif %}</dd>
                 {% if video.playback_id %}
-                    <dt>Playback ID</dt>
-                    <dd><code>{{ video.playback_id }}</code><button type="button" class="mux-copy" data-mux-copy="{{ video.playback_id }}">Copy</button></dd>
+                    <dt>{% trans "Playback ID" %}</dt>
+                    <dd><code>{{ video.playback_id }}</code><button type="button" class="mux-copy" data-mux-copy="{{ video.playback_id }}">{% trans "Copy" %}</button></dd>
                 {% endif %}
                 {% if video.asset_id %}
-                    <dt>Asset ID</dt>
-                    <dd><code>{{ video.asset_id }}</code><button type="button" class="mux-copy" data-mux-copy="{{ video.asset_id }}">Copy</button></dd>
+                    <dt>{% trans "Asset ID" %}</dt>
+                    <dd><code>{{ video.asset_id }}</code><button type="button" class="mux-copy" data-mux-copy="{{ video.asset_id }}">{% trans "Copy" %}</button></dd>
                 {% endif %}
             </dl>
 
             {% if video.has_captions %}
                 <details class="mux-transcript">
-                    <summary>Transcript{% if not video.transcript %} (none yet){% endif %}</summary>
+                    <summary>{% if video.transcript %}{% trans "Transcript" %}{% else %}{% trans "Transcript (none yet)" %}{% endif %}</summary>
                     {% if video.transcript %}
                         <div class="mux-transcript__text">{{ video.transcript }}</div>
-                        <p class="w-mt-2"><a href="{{ video.get_captions_url }}" target="_blank" rel="noopener">Captions with timings (WebVTT)</a></p>
+                        <p class="w-mt-2"><a href="{{ video.get_captions_url }}" target="_blank" rel="noopener">{% trans "Captions with timings (WebVTT)" %}</a></p>
                     {% else %}
-                        <p class="w-mt-2">Mux found no words, or they have not been fetched yet. "Check with Mux" fetches them.</p>
+                        <p class="w-mt-2">{% trans 'Mux found no words, or they have not been fetched yet. "Check with Mux" fetches them.' %}</p>
                     {% endif %}
                 </details>
             {% endif %}
@@ -94,7 +94,7 @@
             {% if video.asset_id or video.upload_id %}
                 <form action="{{ refresh_url }}" method="post" class="mux-edit__actions">
                     {% csrf_token %}
-                    <button type="submit" class="button button-small button-secondary">Check with Mux</button>
+                    <button type="submit" class="button button-small button-secondary">{% trans "Check with Mux" %}</button>
                 </form>
             {% endif %}
         </div>

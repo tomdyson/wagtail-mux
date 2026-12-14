@@ -1,5 +1,6 @@
 """Table columns shared by the videos listing and the chooser."""
 
+from django.utils.translation import gettext as _
 from wagtail.admin.ui.tables import Column
 
 from .conf import caption_language_name
@@ -45,5 +46,5 @@ class CaptionsColumn(Column):
         if instance.caption_status == CaptionStatus.READY:
             return name
         if instance.caption_status == CaptionStatus.ERRORED:
-            return f"{name} (failed)"
-        return f"{name} (being written)"
+            return _("%(language)s (failed)") % {"language": name}
+        return _("%(language)s (being written)") % {"language": name}

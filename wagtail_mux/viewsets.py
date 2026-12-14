@@ -1,4 +1,5 @@
 from django.urls import path
+from django.utils.translation import gettext_lazy as _
 from wagtail.admin.views.generic import chooser as chooser_views
 from wagtail.admin.viewsets.chooser import ChooserViewSet
 from wagtail.admin.viewsets.model import ModelViewSet
@@ -13,7 +14,7 @@ from .widgets import MuxVideoChooserAdapter, MuxVideoChooserWidget
 class MuxVideoViewSet(ModelViewSet):
     model = get_video_model()
     icon = "media"
-    menu_label = "Videos"
+    menu_label = _("Videos")
     menu_order = 350
     add_to_admin_menu = True
     copy_view_enabled = False
@@ -80,10 +81,10 @@ class ChooserColumnsMixin:
     def columns(self):
         title, *others = super().columns
         return [
-            PreviewColumn("preview", label="Preview"),
+            PreviewColumn("preview", label=_("Preview")),
             title,
-            StatusColumn("status", label="Status"),
-            CaptionsColumn("captions", label="Captions"),
+            StatusColumn("status", label=_("Status")),
+            CaptionsColumn("captions", label=_("Captions")),
             *others,
         ]
 
@@ -103,9 +104,9 @@ class MuxVideoChooseResultsView(
 class MuxVideoChooserViewSet(ChooserViewSet):
     model = get_video_model()
     icon = "media"
-    choose_one_text = "Choose a video"
-    choose_another_text = "Choose another video"
-    edit_item_text = "Edit this video"
+    choose_one_text = _("Choose a video")
+    choose_another_text = _("Choose another video")
+    edit_item_text = _("Edit this video")
     per_page = 20
     choose_view_class = MuxVideoChooseView
     choose_results_view_class = MuxVideoChooseResultsView
@@ -116,8 +117,8 @@ class MuxVideoChooserViewSet(ChooserViewSet):
     widget_telepath_adapter_class = MuxVideoChooserAdapter
     # The "create" tab holds the upload box.
     creation_form_class = get_chooser_upload_form()
-    creation_tab_label = "Upload"
-    create_action_label = "Add without a file"
+    creation_tab_label = _("Upload")
+    create_action_label = _("Add without a file")
 
 
 mux_video_viewset = MuxVideoViewSet("mux_videos")

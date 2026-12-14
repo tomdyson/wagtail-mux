@@ -1,6 +1,7 @@
 from django import forms
 from django.core.exceptions import ValidationError
 from django.forms.models import modelform_factory
+from django.utils.translation import gettext_lazy as _
 from wagtail.admin.forms import WagtailAdminModelForm
 from wagtail.models import Collection
 
@@ -20,28 +21,28 @@ class BaseMuxVideoForm(WagtailAdminModelForm):
         if self.instance.pk is None and "title" in self.fields:
             # On the add page the title can come from the file's name.
             self.fields["title"].required = False
-            self.fields["title"].help_text = "Leave blank to use the file's name."
+            self.fields["title"].help_text = _("Leave blank to use the file's name.")
 
     def clean_title(self):
         title = self.cleaned_data.get("title", "").strip()
         if not title:
-            raise ValidationError("Give the video a title.")
+            raise ValidationError(_("Give the video a title."))
         return title
 
     def caption_language_field(self):
         """A choice of the languages Mux can write captions in."""
         model_field = self.fields["caption_language"]
-        choices = [("", "No captions")] + caption_languages()
+        choices = [("", _("No captions"))] + caption_languages()
         current = self.instance.caption_language
         if current and current not in dict(choices):
             # Captions that came with an imported asset, in another language.
             choices.append((current, caption_language_name(current)))
         help_text = model_field.help_text
         if self.instance.caption_track_id:
-            help_text += (
-                " Choosing another language, or none, deletes the captions "
-                "this video has now."
-            )
+            help_text = _(
+                "%(help)s Choosing another language, or none, deletes the "
+                "captions this video has now."
+            ) % {"help": help_text}
         return forms.ChoiceField(
             choices=choices,
             required=False,
@@ -56,8 +57,10 @@ class BaseMuxVideoForm(WagtailAdminModelForm):
             and get_setting("MUX_SIGNING_PRIVATE_KEY")
         ):
             raise ValidationError(
-                "Signed playback needs the MUX_SIGNING_KEY_ID and "
-                "MUX_SIGNING_PRIVATE_KEY settings."
+                _(
+                    "Signed playback needs the MUX_SIGNING_KEY_ID and "
+                    "MUX_SIGNING_PRIVATE_KEY settings."
+                )
             )
         return policy
 
@@ -67,10 +70,15 @@ class BaseMuxVideoForm(WagtailAdminModelForm):
             return seconds
         duration = self.instance.duration
         if seconds < 0 or (duration is not None and seconds >= duration):
-            raise ValidationError(
-                "The poster time must fall inside the video"
-                + (f", which is {duration:g} seconds long." if duration else ".")
-            )
+            if duration:
+                raise ValidationError(
+                    _(
+                        "The poster time must fall inside the video, "
+                        "which is %(seconds)s seconds long."
+                    )
+                    % {"seconds": f"{duration:g}"}
+                )
+            raise ValidationError(_("The poster time must fall inside the video."))
         return seconds
 
 

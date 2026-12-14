@@ -1,4 +1,4 @@
-{% load wagtailadmin_tags %}
+{% load i18n wagtailadmin_tags %}
 {# The chooser's Upload tab. Based on wagtailadmin/generic/chooser/creation_form.html. #}
 <section
     id="tab-{{ view.creation_tab_id }}"
@@ -20,7 +20,7 @@
             {% endfor %}
             <li>
                 <div class="w-field__wrapper">
-                    <h2 class="w-field__label">File</h2>
+                    <h2 class="w-field__label">{% trans "File" %}</h2>
                     {% include "wagtail_mux/admin/_uploader.html" with create_url=add_url then="choose" %}
                 </div>
             </li>

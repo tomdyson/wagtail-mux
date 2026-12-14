@@ -46,6 +46,7 @@
       uploading: false,
     };
     states.set(root, state);
+    const messages = JSON.parse(root.dataset.messages || '{}');
     loadComponent(root.dataset.uploaderScript);
 
     function show(kind, text, errors) {
@@ -105,7 +106,7 @@
         });
         show(
           'critical',
-          data.error || 'The video could not be added. Fix the form and choose the file again.',
+          data.error || messages.addFailed,
           errors
         );
         if (data.edit_url) lockForm();
@@ -141,9 +142,7 @@
       const inChooser = root.dataset.then === 'choose';
       show(
         'info',
-        inChooser
-          ? 'The upload has finished. Choosing the video…'
-          : 'The upload has finished. Taking you to the video while Mux processes it…'
+        inChooser ? messages.finishedChoose : messages.finishedGo
       );
       // Give Mux a moment to tie the file to the video, so that what comes
       // next shows it being processed rather than still waiting.
@@ -168,8 +167,11 @@
     uploader.addEventListener('uploaderror', (event) => {
       state.uploading = false;
       if (!statusBox.hidden && statusBox.classList.contains('help-critical')) return;
-      const detail = event.detail && event.detail.message ? ' (' + event.detail.message + ')' : '';
-      show('critical', 'The upload failed' + detail + '. Reload this page to try again.');
+      const detail = event.detail && event.detail.message;
+      show(
+        'critical',
+        detail ? messages.uploadFailedDetail.replace('%(detail)s', detail) : messages.uploadFailed
+      );
     });
   }
 

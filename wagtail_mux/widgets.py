@@ -1,7 +1,9 @@
 """The chooser widget: what a chosen video looks like on a form."""
 
 from django import forms
+from django.urls import NoReverseMatch, reverse
 from django.utils.functional import cached_property
+from django.utils.translation import gettext as _
 from wagtail.admin.staticfiles import versioned_static
 from wagtail.admin.widgets.chooser import BaseChooser, BaseChooserAdapter
 
@@ -13,19 +15,32 @@ def chooser_preview(video):
     if video.is_playable:
         note = video.duration_display
         if video.audio_only:
-            note = f"Audio · {note}" if note else "Audio"
+            note = (
+                _("Audio · %(length)s") % {"length": note} if note else _("Audio")
+            )
     elif video.status == VideoStatus.ERRORED:
-        note = "Failed"
+        note = _("Failed")
     elif video.status == VideoStatus.PREPARING:
-        note = "Processing"
+        note = _("Processing")
     elif video.status == VideoStatus.WAITING:
-        note = "Uploading" if video.upload_id and video.source_filename else "No file yet"
+        note = _("Uploading") if video.upload_id and video.source_filename else _("No file yet")
     else:
-        note = "Can't be played"
+        note = _("Can't be played")
     return {
         "url": video.get_thumbnail_url(width=320) if video.is_playable else "",
         "note": note,
+        # Where the widget asks how a video that isn't ready yet is getting on.
+        "status_url": _status_url(video) if not video.is_playable else "",
     }
+
+
+def _status_url(video):
+    if not video.is_unsettled:
+        return ""
+    try:
+        return reverse("mux_videos:status", args=[video.pk])
+    except NoReverseMatch:
+        return ""
 
 
 class MuxVideoChooserWidget(BaseChooser):

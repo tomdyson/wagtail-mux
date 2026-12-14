@@ -7,13 +7,14 @@
   const form = document.getElementById('w-editor-form');
   const player = root.querySelector('mux-player');
   const csrfToken = root.querySelector('input[name=csrfmiddlewaretoken]').value;
+  const messages = JSON.parse(root.dataset.messages || '{}');
 
   // Copy buttons
   root.querySelectorAll('[data-mux-copy]').forEach((button) => {
     button.addEventListener('click', () => {
       navigator.clipboard.writeText(button.dataset.muxCopy).then(() => {
         const label = button.textContent;
-        button.textContent = 'Copied';
+        button.textContent = messages.copied;
         window.setTimeout(() => (button.textContent = label), 1500);
       });
     });
@@ -32,7 +33,7 @@
       posterField.dispatchEvent(new Event('change', { bubbles: true }));
       player.setAttribute('thumbnail-time', seconds);
       if (posterNote) {
-        posterNote.textContent = 'Poster time set to ' + seconds + ' seconds. Save to keep it.';
+        posterNote.textContent = messages.posterSet.replace('%(seconds)s', seconds);
       }
     });
   }

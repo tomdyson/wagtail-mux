@@ -683,6 +683,7 @@ def test_chosen_video_comes_back_with_a_thumbnail_and_its_length(admin, ready_vi
     assert result["preview"] == {
         "url": "https://image.mux.com/public-1/thumbnail.jpg?width=320",
         "note": "5:12",
+        "status_url": "",
     }
 
 
@@ -708,7 +709,43 @@ def test_chosen_video_comes_back_with_a_thumbnail_and_its_length(admin, ready_vi
 def test_chosen_video_that_cannot_play_yet_says_why(make_video, fields, note):
     from wagtail_mux.widgets import chooser_preview
 
-    assert chooser_preview(make_video(**fields)) == {"url": "", "note": note}
+    preview = chooser_preview(make_video(**fields))
+    assert (preview["url"], preview["note"]) == ("", note)
+
+
+def test_chosen_video_still_at_mux_says_where_to_ask_about_it(make_video, admin):
+    from wagtail_mux.widgets import chooser_preview
+
+    video = make_video(status="preparing", asset_id="a1")
+    assert chooser_preview(video)["status_url"] == url("status", video.pk)
+    # Nothing to follow for one with no file, or one that has failed.
+    assert chooser_preview(make_video())["status_url"] == ""
+    failed = make_video(status="errored", asset_id="a2")
+    assert chooser_preview(failed)["status_url"] == ""
+
+    # The answer carries what the widget should now show.
+    with mock.patch.object(services, "refresh_video"):
+        data = admin.post(url("status", video.pk)).json()
+    assert data["preview"]["note"] == "Processing"
+    video.status = "ready"
+    video.public_playback_id = "p1"
+    video.duration = 61
+    video.save()
+    data = admin.get(url("status", video.pk)).json()
+    assert data["preview"] == {
+        "url": "https://image.mux.com/p1/thumbnail.jpg?width=320",
+        "note": "1:01",
+        "status_url": "",
+    }
+
+
+def test_chooser_widget_marks_a_video_to_follow(make_video):
+    from wagtail_mux.viewsets import mux_video_chooser_viewset
+
+    video = make_video(status="preparing", asset_id="a1")
+    widget = mux_video_chooser_viewset.widget_class()
+    html = widget.render("video", video.pk, attrs={"id": "id_video"})
+    assert f'data-status-url="{url("status", video.pk)}"' in html
 
 
 def test_chooser_widget_renders_the_chosen_video_with_its_thumbnail(ready_video):
@@ -717,7 +754,7 @@ def test_chooser_widget_renders_the_chosen_video_with_its_thumbnail(ready_video)
     widget = mux_video_chooser_viewset.widget_class()
     html = widget.render("video", ready_video.pk, attrs={"id": "id_video"})
     assert 'src="https://image.mux.com/public-1/thumbnail.jpg?width=320"' in html
-    assert "data-mux-chooser-note>5:12<" in html
+    assert '<div class="mux-chooser__note" data-mux-chooser-note data-status-url="">5:12</div>' in html
     assert 'new MuxVideoChooser("id_video"' in html
     media = str(widget.media)
     assert "wagtail_mux/js/chooser.js" in media

@@ -6,6 +6,7 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.html import format_html
+from django.utils.translation import gettext_lazy as _
 from wagtail.models import CollectionMember
 from wagtail.search import index
 
@@ -17,22 +18,22 @@ STREAM_HOST = "https://stream.mux.com"
 
 
 class VideoStatus(models.TextChoices):
-    WAITING = "waiting", "Waiting for a file"
-    PREPARING = "preparing", "Processing"
-    READY = "ready", "Ready"
-    ERRORED = "errored", "Failed"
+    WAITING = "waiting", _("Waiting for a file")
+    PREPARING = "preparing", _("Processing")
+    READY = "ready", _("Ready")
+    ERRORED = "errored", _("Failed")
 
 
 class PlaybackPolicy(models.TextChoices):
-    PUBLIC = "public", "Public"
-    SIGNED = "signed", "Signed"
+    PUBLIC = "public", _("Public")
+    SIGNED = "signed", _("Signed")
 
 
 class CaptionStatus(models.TextChoices):
     # '' means no captions have been asked for.
-    PREPARING = "preparing", "Being written"
-    READY = "ready", "Ready"
-    ERRORED = "errored", "Failed"
+    PREPARING = "preparing", _("Being written")
+    READY = "ready", _("Ready")
+    ERRORED = "errored", _("Failed")
 
 
 class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
@@ -55,26 +56,32 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
         max_length=10,
         choices=PlaybackPolicy.choices,
         default=default_playback_policy,
-        verbose_name="Playback",
-        help_text="Public: anyone who has the video's address can play it. "
-        "Signed: it plays only on pages of this site.",
+        verbose_name=_("Playback"),
+        help_text=_(
+            "Public: anyone who has the video's address can play it. "
+            "Signed: it plays only on pages of this site."
+        ),
     )
     thumbnail_time = models.FloatField(
         null=True,
         blank=True,
-        verbose_name="Poster time",
-        help_text="The second of the video to use as its still image. "
-        "Leave blank for the middle of the video.",
+        verbose_name=_("Poster time"),
+        help_text=_(
+            "The second of the video to use as its still image. "
+            "Leave blank for the middle of the video."
+        ),
     )
     # A language code Mux can transcribe ("en"), "auto", or '' for no captions.
     # The admin form offers the languages in MUX_CAPTION_LANGUAGES.
     caption_language = models.CharField(
         max_length=20,
         blank=True,
-        verbose_name="Captions",
-        help_text="Mux writes captions from the speech in the video, for viewers "
-        "to turn on in the player. Their words are kept here as a transcript, "
-        "which search can find. They are less accurate over music.",
+        verbose_name=_("Captions"),
+        help_text=_(
+            "Mux writes captions from the speech in the video, for viewers "
+            "to turn on in the player. Their words are kept here as a transcript, "
+            "which search can find. They are less accurate over music."
+        ),
     )
 
     # Where it came from
@@ -82,7 +89,7 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
         max_length=255,
         blank=True,
         editable=False,
-        help_text="The name of the file that was uploaded",
+        help_text=_("The name of the file that was uploaded"),
     )
     uploaded_by_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -91,7 +98,7 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
         editable=False,
         on_delete=models.SET_NULL,
         related_name="+",
-        verbose_name="Uploaded by",
+        verbose_name=_("Uploaded by"),
     )
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
@@ -110,7 +117,7 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
     public_playback_id = models.CharField(max_length=255, blank=True, editable=False)
     signed_playback_id = models.CharField(max_length=255, blank=True, editable=False)
     duration = models.FloatField(
-        null=True, blank=True, editable=False, help_text="Length in seconds"
+        null=True, blank=True, editable=False, help_text=_("Length in seconds")
     )
     aspect_ratio = models.CharField(max_length=20, blank=True, editable=False)
     resolution = models.CharField(max_length=20, blank=True, editable=False)
@@ -122,7 +129,7 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
     )
     caption_error = models.TextField(blank=True, editable=False)
     transcript = models.TextField(
-        blank=True, editable=False, help_text="The words of the captions"
+        blank=True, editable=False, help_text=_("The words of the captions")
     )
 
     # The fields on the admin's two forms. A subclass adds its own to both.
@@ -153,8 +160,8 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
     class Meta:
         abstract = True
         ordering = ["-created_at"]
-        verbose_name = "video"
-        verbose_name_plural = "videos"
+        verbose_name = _("video")
+        verbose_name_plural = _("videos")
         constraints = [
             models.UniqueConstraint(
                 fields=["asset_id"],
@@ -184,6 +191,15 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
     @property
     def is_playable(self):
         return self.is_ready and bool(self.playback_id)
+
+    @property
+    def is_unsettled(self):
+        """True while Mux is still working on the video or its captions."""
+        return (
+            self.status == VideoStatus.PREPARING
+            or (self.status == VideoStatus.WAITING and bool(self.upload_id))
+            or self.caption_status == CaptionStatus.PREPARING
+        )
 
     def get_playback_tokens(self):
         """Tokens for <mux-player>, or {} for a public video."""
@@ -262,14 +278,14 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
         if not self.is_playable:
             return ""
         if self.audio_only:
-            return "Audio"
+            return _("Audio")
         return format_html(
             '<img src="{}" width="{}" alt="" loading="lazy" style="border-radius:3px">',
             self.get_thumbnail_url(width=width * 2),
             width,
         )
 
-    admin_thumbnail.short_description = "Preview"
+    admin_thumbnail.short_description = _("Preview")
 
 
 class MuxVideo(AbstractMuxVideo):
