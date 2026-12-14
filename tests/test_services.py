@@ -35,41 +35,51 @@ def mux(monkeypatch):
 
 
 def test_direct_upload_request_carries_title_policy_and_passthrough(
-    make_video, settings, monkeypatch
+    make_video, settings, mux_http
 ):
     settings.MUX_VIDEO_QUALITY = "plus"
     video = make_video(title="Tango en Skai", playback_policy="signed")
-    uploads_api = mock.Mock()
-    uploads_api.create_direct_upload.return_value.data.to_dict.return_value = {
-        "id": "upload-1",
-        "url": "https://storage.example/upload-1",
-    }
-    monkeypatch.setattr(client, "_uploads_api", lambda: uploads_api)
+    mux_http.replies = [{"id": "upload-1", "url": "https://storage.example/upload-1"}]
 
     upload = client.create_direct_upload(video, "https://cms.example")
 
     assert upload["id"] == "upload-1"
-    request = uploads_api.create_direct_upload.call_args.args[0]
-    assert request.cors_origin == "https://cms.example"
-    asset_settings = request.new_asset_settings
-    assert asset_settings.passthrough == str(video.uid)
-    assert asset_settings.playback_policies == ["signed"]
-    assert asset_settings.meta.title == "Tango en Skai"
-    assert asset_settings.meta.external_id == str(video.uid)
-    assert asset_settings.video_quality == "plus"
-    assert not asset_settings.test
+    method, path, options = mux_http.calls[0]
+    assert (method, path) == ("POST", "/video/v1/uploads")
+    assert options["auth_settings"] == ["accessToken"]
+    assert options["body"] == {
+        "cors_origin": "https://cms.example",
+        "timeout": 3600,
+        "new_asset_settings": {
+            "playback_policies": ["signed"],
+            "passthrough": str(video.uid),
+            "meta": {"title": "Tango en Skai", "external_id": str(video.uid)},
+            "video_quality": "plus",
+        },
+    }
 
 
-def test_test_assets_setting_marks_the_upload_as_a_test(
-    make_video, settings, monkeypatch
-):
+def test_test_assets_setting_marks_the_upload_as_a_test(make_video, settings, mux_http):
     settings.MUX_TEST_ASSETS = True
-    uploads_api = mock.Mock()
-    monkeypatch.setattr(client, "_uploads_api", lambda: uploads_api)
     client.create_direct_upload(make_video(), "https://cms.example")
-    request = uploads_api.create_direct_upload.call_args.args[0]
-    assert request.test is True
-    assert request.new_asset_settings.test is True
+    body = mux_http.calls[0][2]["body"]
+    assert body["test"] is True
+    assert body["new_asset_settings"]["test"] is True
+
+
+def test_reply_the_sdk_would_refuse_is_read_as_sent(make_video, mux_http):
+    # Found against real Mux: mux-python 5.3 raised on this reply, because
+    # its model of the upload's settings doesn't know the "auto" language.
+    reply = {
+        "id": "upload-1",
+        "url": "https://storage.example/upload-1",
+        "new_asset_settings": {
+            "inputs": [{"generated_subtitles": [{"language_code": "auto"}]}]
+        },
+    }
+    mux_http.replies = [reply]
+    video = make_video(caption_language="auto")
+    assert client.create_direct_upload(video, "https://cms.example") == reply
 
 
 # Starting and resuming uploads
@@ -194,33 +204,58 @@ def test_policy_that_already_matches_makes_no_changes_at_mux(ready_video, mux):
 # Title and poster time at Mux
 
 
-def test_title_is_sent_as_asset_metadata(ready_video, monkeypatch):
-    assets_api = mock.Mock()
-    monkeypatch.setattr(client, "_assets_api", lambda: assets_api)
+def test_title_is_sent_as_asset_metadata(ready_video, mux_http):
     ready_video.title = "Chaconne in G minor"
     services.push_title(ready_video)
-    asset_id, request = assets_api.update_asset.call_args.args
-    assert asset_id == "asset-1"
-    assert request.meta.title == "Chaconne in G minor"
-    assert request.meta.external_id == str(ready_video.uid)
+    method, path, options = mux_http.calls[0]
+    assert (method, path) == ("PATCH", "/video/v1/assets/{ASSET_ID}")
+    assert options["path_params"] == {"ASSET_ID": "asset-1"}
+    assert options["body"] == {
+        "meta": {"title": "Chaconne in G minor", "external_id": str(ready_video.uid)}
+    }
 
 
-def test_poster_time_is_set_with_a_patch_and_cleared_with_a_delete(monkeypatch):
-    api_client = mock.Mock()
-    monkeypatch.setattr(client, "_api_client", lambda: api_client)
-
+def test_poster_time_is_set_with_a_patch_and_cleared_with_a_delete(mux_http):
     client.set_thumbnail_time("asset-1", 12.5)
-    path, method = api_client.call_api.call_args.args
-    options = api_client.call_api.call_args.kwargs
-    assert (path, method) == ("/video/v1/assets/{ASSET_ID}", "PATCH")
+    method, path, options = mux_http.calls[0]
+    assert (method, path) == ("PATCH", "/video/v1/assets/{ASSET_ID}")
     assert options["path_params"] == {"ASSET_ID": "asset-1"}
     assert options["body"] == {"thumbnail_time": 12.5}
     assert options["auth_settings"] == ["accessToken"]
 
     client.set_thumbnail_time("asset-1", None)
-    path, method = api_client.call_api.call_args.args
-    assert (path, method) == ("/video/v1/assets/{ASSET_ID}/thumbnail-time", "DELETE")
-    assert "body" not in api_client.call_api.call_args.kwargs
+    method, path, options = mux_http.calls[1]
+    assert (method, path) == ("DELETE", "/video/v1/assets/{ASSET_ID}/thumbnail-time")
+    assert "body" not in options
+
+
+def test_playback_ids_and_deletes_use_the_documented_paths(mux_http):
+    mux_http.replies = [{"id": "signed-9", "policy": "signed"}]
+    assert client.create_playback_id("asset-1", "signed")["id"] == "signed-9"
+    client.delete_playback_id("asset-1", "public-1")
+    client.delete_track("asset-1", "text-1")
+    client.delete_asset("asset-1")
+    assert [(m, p, o["path_params"], o.get("body")) for m, p, o in mux_http.calls] == [
+        (
+            "POST",
+            "/video/v1/assets/{ASSET_ID}/playback-ids",
+            {"ASSET_ID": "asset-1"},
+            {"policy": "signed"},
+        ),
+        (
+            "DELETE",
+            "/video/v1/assets/{ASSET_ID}/playback-ids/{PLAYBACK_ID}",
+            {"ASSET_ID": "asset-1", "PLAYBACK_ID": "public-1"},
+            None,
+        ),
+        (
+            "DELETE",
+            "/video/v1/assets/{ASSET_ID}/tracks/{TRACK_ID}",
+            {"ASSET_ID": "asset-1", "TRACK_ID": "text-1"},
+            None,
+        ),
+        ("DELETE", "/video/v1/assets/{ASSET_ID}", {"ASSET_ID": "asset-1"}, None),
+    ]
 
 
 def test_poster_time_is_only_pushed_for_a_ready_video(make_video, ready_video, mux):
@@ -322,22 +357,28 @@ def test_mux_sync_chases_uploads_it_has_not_heard_about(make_video, mux):
     assert video.status == "ready"
 
 
-def test_iter_assets_pages_until_a_short_page(monkeypatch):
-    def page_of(n, start):
-        return [mock.Mock(to_dict=lambda i=i: {"id": f"asset-{i}"}) for i in range(start, start + n)]
-
-    api = mock.Mock()
-    api.list_assets.side_effect = [
-        mock.Mock(data=page_of(2, 0)),
-        mock.Mock(data=page_of(1, 2)),
-    ]
-    monkeypatch.setattr(client, "_assets_api", lambda: api)
+def test_iter_assets_pages_until_a_short_page(mux_http):
+    mux_http.replies = [[{"id": "asset-0"}, {"id": "asset-1"}], [{"id": "asset-2"}]]
     assert [a["id"] for a in client.iter_assets(page_size=2)] == [
         "asset-0",
         "asset-1",
         "asset-2",
     ]
-    assert api.list_assets.call_args_list == [
-        mock.call(limit=2, page=1),
-        mock.call(limit=2, page=2),
+    assert [(path, options["query_params"]) for _, path, options in mux_http.calls] == [
+        ("/video/v1/assets", [("limit", 2), ("page", 1)]),
+        ("/video/v1/assets", [("limit", 2), ("page", 2)]),
     ]
+
+
+def test_assets_are_read_as_mux_sent_them(mux_http):
+    # mux-python 5.3's models drop thumbnail_time and refuse a chapters track.
+    asset = asset_payload(
+        thumbnail_time=7.5,
+        tracks=[{"id": "t9", "type": "text", "text_type": "chapters"}],
+    )
+    mux_http.replies = [asset]
+    assert client.get_asset("asset-1") == asset
+    method, path, options = mux_http.calls[0]
+    assert (method, path) == ("GET", "/video/v1/assets/{ASSET_ID}")
+    assert options["path_params"] == {"ASSET_ID": "asset-1"}
+    assert options["auth_settings"] == ["accessToken"]

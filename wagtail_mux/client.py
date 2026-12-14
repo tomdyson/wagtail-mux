@@ -1,9 +1,16 @@
-"""Thin wrappers around mux-python. Everything returns plain dicts.
+"""The calls this package makes to Mux. Everything returns plain dicts.
 
 Kept in one module so that the rest of the package, and its tests, never
-touch the SDK directly.
+touch Mux directly.
+
+mux-python carries the requests (its authentication and errors), but not
+its request and response models: they drop fields they don't know (an
+asset's ``thumbnail_time``, in 5.3) and refuse values newer than they are
+(the "auto" caption language, a chapters track), so a reply Mux was happy
+to send could fail here. Requests and replies are plain JSON instead.
 """
 
+import json
 import urllib.error
 import urllib.request
 
@@ -44,25 +51,39 @@ def _api_client():
     return mux_python.ApiClient(configuration)
 
 
+def _call(method, path, path_params=None, body=None, query_params=None):
+    """Make one request to the Mux API and return its ``data``, or None.
+
+    Raises ApiException (NotFoundException for a 404) if Mux refuses.
+    """
+    options = {
+        "path_params": path_params or {},
+        "query_params": query_params or [],
+        "header_params": {"Accept": "application/json"},
+        "auth_settings": ["accessToken"],
+        "_return_http_data_only": True,
+        "_preload_content": False,
+    }
+    if body is not None:
+        options["header_params"]["Content-Type"] = "application/json"
+        options["body"] = body
+    response = _api_client().call_api(path, method, **options)
+    content = getattr(response, "data", None)
+    if not content:
+        return None
+    return json.loads(content).get("data")
+
+
 def _meta(video):
     # Mux shows these in its dashboard and in Mux Data. They can be read by
     # browsers, so nothing private goes in them.
-    return mux_python.AssetMetadata(title=video.title[:512], external_id=str(video.uid))
+    return {"title": video.title[:512], "external_id": str(video.uid)}
 
 
 def _caption_settings(language_code):
-    # A plain dict, not the SDK's model: mux-python 5.3 refuses "auto".
     # The name is what the player's captions menu shows.
     name = "Captions" if language_code == "auto" else caption_language_name(language_code)
     return {"language_code": language_code, "name": name}
-
-
-def _assets_api():
-    return mux_python.AssetsApi(_api_client())
-
-
-def _uploads_api():
-    return mux_python.DirectUploadsApi(_api_client())
 
 
 def create_direct_upload(video, cors_origin):
@@ -79,83 +100,90 @@ def create_direct_upload(video, cors_origin):
     quality = get_setting("MUX_VIDEO_QUALITY")
     if quality:
         asset_settings["video_quality"] = quality
-    test = bool(get_setting("MUX_TEST_ASSETS"))
-    if test:
+    body = {
+        "new_asset_settings": asset_settings,
+        "cors_origin": cors_origin,
+        "timeout": 3600,
+    }
+    if get_setting("MUX_TEST_ASSETS"):
         asset_settings["test"] = True
-    request = mux_python.CreateUploadRequest(
-        new_asset_settings=mux_python.CreateAssetRequest(**asset_settings),
-        cors_origin=cors_origin,
-        timeout=3600,
-        test=test or None,
-    )
-    return _uploads_api().create_direct_upload(request).data.to_dict()
+        body["test"] = True
+    return _call("POST", "/video/v1/uploads", body=body)
 
 
 def get_direct_upload(upload_id):
-    return _uploads_api().get_direct_upload(upload_id).data.to_dict()
+    return _call("GET", "/video/v1/uploads/{UPLOAD_ID}", {"UPLOAD_ID": upload_id})
 
 
 def get_asset(asset_id):
-    return _assets_api().get_asset(asset_id).data.to_dict()
+    return _call("GET", "/video/v1/assets/{ASSET_ID}", {"ASSET_ID": asset_id})
 
 
 def iter_assets(page_size=100):
     """Every asset in the Mux environment, newest first."""
-    api = _assets_api()
     page = 1
     while True:
-        assets = api.list_assets(limit=page_size, page=page).data or []
-        for asset in assets:
-            yield asset.to_dict()
+        assets = _call(
+            "GET",
+            "/video/v1/assets",
+            query_params=[("limit", page_size), ("page", page)],
+        )
+        assets = assets or []
+        yield from assets
         if len(assets) < page_size:
             return
         page += 1
 
 
 def delete_asset(asset_id):
-    _assets_api().delete_asset(asset_id)
+    _call("DELETE", "/video/v1/assets/{ASSET_ID}", {"ASSET_ID": asset_id})
 
 
 def create_playback_id(asset_id, policy):
-    request = mux_python.CreatePlaybackIDRequest(policy=policy)
-    return _assets_api().create_asset_playback_id(asset_id, request).data.to_dict()
+    return _call(
+        "POST",
+        "/video/v1/assets/{ASSET_ID}/playback-ids",
+        {"ASSET_ID": asset_id},
+        body={"policy": policy},
+    )
 
 
 def delete_playback_id(asset_id, playback_id):
-    _assets_api().delete_asset_playback_id(asset_id, playback_id)
+    _call(
+        "DELETE",
+        "/video/v1/assets/{ASSET_ID}/playback-ids/{PLAYBACK_ID}",
+        {"ASSET_ID": asset_id, "PLAYBACK_ID": playback_id},
+    )
 
 
 def update_asset_meta(video):
     """Send the video's title to Mux, where it labels the asset."""
-    request = mux_python.UpdateAssetRequest(meta=_meta(video))
-    return _assets_api().update_asset(video.asset_id, request).data.to_dict()
+    return _call(
+        "PATCH",
+        "/video/v1/assets/{ASSET_ID}",
+        {"ASSET_ID": video.asset_id},
+        body={"meta": _meta(video)},
+    )
 
 
 def set_thumbnail_time(asset_id, seconds):
     """Set, or with None clear, the frame Mux uses as the asset's still image.
 
     Mux accepts this only for a ready asset, and refuses (400) a time outside
-    the video. mux-python 5.3 has no method for it, so these are raw calls.
-    See https://www.mux.com/docs/guides/set-a-default-thumbnail
+    the video. See https://www.mux.com/docs/guides/set-a-default-thumbnail
     """
-    api_client = _api_client()
-    options = {
-        "path_params": {"ASSET_ID": asset_id},
-        "header_params": {"Content-Type": "application/json"},
-        "auth_settings": ["accessToken"],
-        "_return_http_data_only": True,
-        "_preload_content": False,
-    }
     if seconds is None:
-        api_client.call_api(
-            "/video/v1/assets/{ASSET_ID}/thumbnail-time", "DELETE", **options
+        _call(
+            "DELETE",
+            "/video/v1/assets/{ASSET_ID}/thumbnail-time",
+            {"ASSET_ID": asset_id},
         )
     else:
-        api_client.call_api(
-            "/video/v1/assets/{ASSET_ID}",
+        _call(
             "PATCH",
+            "/video/v1/assets/{ASSET_ID}",
+            {"ASSET_ID": asset_id},
             body={"thumbnail_time": float(seconds)},
-            **options,
         )
 
 
@@ -164,15 +192,21 @@ def generate_captions(asset_id, audio_track_id, language_code):
 
     Returns the new text tracks, which start out "preparing".
     """
-    body = {"generated_subtitles": [_caption_settings(language_code)]}
-    response = _assets_api().generate_asset_track_subtitles(
-        asset_id, audio_track_id, body
+    tracks = _call(
+        "POST",
+        "/video/v1/assets/{ASSET_ID}/tracks/{TRACK_ID}/generate-subtitles",
+        {"ASSET_ID": asset_id, "TRACK_ID": audio_track_id},
+        body={"generated_subtitles": [_caption_settings(language_code)]},
     )
-    return [track.to_dict() for track in response.data or []]
+    return tracks or []
 
 
 def delete_track(asset_id, track_id):
-    _assets_api().delete_asset_track(asset_id, track_id)
+    _call(
+        "DELETE",
+        "/video/v1/assets/{ASSET_ID}/tracks/{TRACK_ID}",
+        {"ASSET_ID": asset_id, "TRACK_ID": track_id},
+    )
 
 
 def _http_get(url, timeout):

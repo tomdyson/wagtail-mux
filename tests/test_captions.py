@@ -3,7 +3,6 @@ from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 import jwt
-import mux_python
 import pytest
 from django.urls import reverse
 
@@ -50,55 +49,42 @@ def captioned_video(ready_video):
     return ready_video
 
 
-def as_json(request):
-    """A request object as mux-python would send it."""
-    return mux_python.ApiClient().sanitize_for_serialization(request)
-
-
 # What is sent to Mux
 
 
-def upload_request(video, monkeypatch):
-    uploads_api = mock.Mock()
-    uploads_api.create_direct_upload.return_value.data.to_dict.return_value = {}
-    monkeypatch.setattr(client, "_uploads_api", lambda: uploads_api)
+def upload_settings(video, mux_http):
     client.create_direct_upload(video, "https://cms.example")
-    return as_json(uploads_api.create_direct_upload.call_args.args[0])
+    return mux_http.calls[-1][2]["body"]["new_asset_settings"]
 
 
-def test_upload_asks_for_captions_only_when_a_language_is_chosen(
-    make_video, monkeypatch
-):
-    plain = upload_request(make_video(), monkeypatch)
-    assert "inputs" not in plain["new_asset_settings"]
-
-    spoken = upload_request(make_video(caption_language="en"), monkeypatch)
-    assert spoken["new_asset_settings"]["inputs"] == [
+def test_upload_asks_for_captions_only_when_a_language_is_chosen(make_video, mux_http):
+    assert "inputs" not in upload_settings(make_video(), mux_http)
+    spoken = upload_settings(make_video(caption_language="en"), mux_http)
+    assert spoken["inputs"] == [
         {"generated_subtitles": [{"language_code": "en", "name": "English"}]}
     ]
 
 
-def test_upload_can_ask_mux_to_detect_the_language(make_video, monkeypatch):
-    # mux-python 5.3's own model refuses "auto", which Mux accepts.
-    request = upload_request(make_video(caption_language="auto"), monkeypatch)
-    assert request["new_asset_settings"]["inputs"] == [
+def test_upload_can_ask_mux_to_detect_the_language(make_video, mux_http):
+    settings = upload_settings(make_video(caption_language="auto"), mux_http)
+    assert settings["inputs"] == [
         {"generated_subtitles": [{"language_code": "auto", "name": "Captions"}]}
     ]
 
 
-def test_captions_for_an_existing_asset_are_asked_of_its_audio_track(monkeypatch):
-    assets_api = mock.Mock()
-    track = mock.Mock()
-    track.to_dict.return_value = caption_track(status="preparing")
-    assets_api.generate_asset_track_subtitles.return_value.data = [track]
-    monkeypatch.setattr(client, "_assets_api", lambda: assets_api)
+def test_captions_for_an_existing_asset_are_asked_of_its_audio_track(mux_http):
+    mux_http.replies = [[caption_track(status="preparing")]]
 
     tracks = client.generate_captions("asset-1", "audio-1", "fr")
 
     assert tracks == [caption_track(status="preparing")]
-    asset_id, track_id, body = assets_api.generate_asset_track_subtitles.call_args.args
-    assert (asset_id, track_id) == ("asset-1", "audio-1")
-    assert as_json(body) == {
+    method, path, options = mux_http.calls[0]
+    assert (method, path) == (
+        "POST",
+        "/video/v1/assets/{ASSET_ID}/tracks/{TRACK_ID}/generate-subtitles",
+    )
+    assert options["path_params"] == {"ASSET_ID": "asset-1", "TRACK_ID": "audio-1"}
+    assert options["body"] == {
         "generated_subtitles": [{"language_code": "fr", "name": "French"}]
     }
 

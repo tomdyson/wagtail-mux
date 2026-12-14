@@ -1,4 +1,6 @@
 import base64
+import json
+from unittest import mock
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -121,3 +123,22 @@ def caption_track(**overrides):
     }
     track.update(overrides)
     return track
+
+
+@pytest.fixture
+def mux_http(monkeypatch):
+    """Stand in for Mux's HTTP replies.
+
+    ``mux_http.replies`` is the ``data`` of each reply in turn (None for an
+    empty reply); ``mux_http.calls`` collects ``(method, path, options)``.
+    """
+    http = mock.Mock(replies=[], calls=[])
+
+    def call_api(self, path, method, **options):
+        http.calls.append((method, path, options))
+        data = http.replies.pop(0) if http.replies else None
+        content = b"" if data is None else json.dumps({"data": data}).encode()
+        return mock.Mock(data=content)
+
+    monkeypatch.setattr(mux_python.ApiClient, "call_api", call_api)
+    return http
