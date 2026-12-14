@@ -1,21 +1,55 @@
 # wagtail-mux
 
-Upload videos to [Mux](https://www.mux.com/) from the Wagtail admin, keep a
-local record of each Mux asset, and use them in Wagtail pages.
+[![PyPI](https://img.shields.io/pypi/v/wagtail-mux.svg)](https://pypi.org/project/wagtail-mux/)
+[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
-- A **Videos** section in the admin: a listing with thumbnails, upload straight
-  from the browser to Mux, and a preview player on the edit screen.
-- A **chooser** for foreign keys and a **StreamField block**.
-- A `{% mux_player %}` template tag.
+Video for [Wagtail](https://wagtail.org/), hosted by [Mux](https://www.mux.com/).
+Editors upload from the Wagtail admin, straight from the browser to Mux, and
+choose videos in pages the way they choose images. Mux does the encoding,
+streaming, thumbnails and captions; your site keeps a small record of each
+video.
+
+![The videos listing in the Wagtail admin](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/listing.png)
+
+## What you get
+
+- **A Videos section in the admin.** One page to describe a video and drop
+  its file; a listing with thumbnails, lengths and status; and an edit
+  screen whose player appears by itself when Mux has finished.
+- **A chooser and a StreamField block.** The chooser has an Upload tab, so
+  an editor can add a video without leaving the page they are writing.
+- **Template tags.** `{% mux_player %}` and `{% mux_thumbnail_url %}`.
 - **Public or signed playback**, set per video and changeable later.
-- A **poster time** per video, and audio-only files played as audio.
-- **Captions** written by Mux, per video and off unless you choose a
-  language, with the transcript stored and searchable.
-- A **swappable video model**, so a site can add its own fields.
-- A **webhook** endpoint that checks Mux's signature, and a `mux_sync` command
-  for catching up.
+- **Captions and transcripts.** Mux writes captions from the speech, per
+  video and only if you ask; the transcript is stored and searchable.
+- **Poster frames.** Pause the player on the frame you want and press a
+  button.
+- **Audio too.** A file with no picture gets an audio player.
+- **Your own fields.** The video model is swappable, like Wagtail's images.
+- **Kept in step with Mux** by a webhook that checks Mux's signature, with
+  a `mux_sync` command for catching up.
 
-Needs Wagtail 8.1 or later. Live streaming is not covered.
+Needs Wagtail 8.1 or later and Python 3.10 or later. Live streaming is not
+covered.
+
+| | |
+|---|---|
+| ![Adding a video](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/add.png) | ![The edit screen](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/edit.png) |
+| ![The chooser](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/chooser.png) | ![Chosen videos in the page editor](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/page-editor.png) |
+
+## Contents
+
+- [Install](#install)
+- [Adding a video](#adding-a-video)
+- [Captions and transcripts](#captions-and-transcripts)
+- [Using videos in pages](#using-videos-in-pages)
+- [Public and signed playback](#public-and-signed-playback)
+- [Adding your own fields](#adding-your-own-fields)
+- [Settings](#settings)
+- [Keeping in step with Mux](#keeping-in-step-with-mux)
+- [What it costs](#what-it-costs)
+- [Translations](#translations)
+- [Development](#development)
 
 ## Install
 
@@ -265,6 +299,30 @@ python manage.py mux_sync --no-import  # only videos this site already has
 
 It lists any video whose asset has gone from Mux, and deletes nothing.
 
+## What it costs
+
+Mux charges for the minutes of video you store and the minutes people watch;
+this package adds nothing to that. Captions written by Mux are free. See
+[Mux's pricing](https://www.mux.com/pricing) for current figures.
+
+Setting `MUX_TEST_ASSETS = True` makes every upload a Mux test asset: free,
+watermarked, cut to ten seconds and deleted after a day. It is useful while
+you are setting a site up.
+
+## Translations
+
+The admin's text is marked for translation, and the source catalogue is in
+`wagtail_mux/locale`. To add a language:
+
+```bash
+cd wagtail_mux
+django-admin makemessages -l fr
+# translate locale/fr/LC_MESSAGES/django.po, then
+django-admin compilemessages
+```
+
+Pull requests with translations are welcome.
+
 ## Development
 
 ```bash
@@ -295,3 +353,10 @@ npx @mux/cli webhooks listen --forward-to http://localhost:8000/mux/webhook/
 ```
 
 It prints the signing secret to use as `MUX_WEBHOOK_SECRET`.
+
+The chooser and the upload box are small scripts in
+`wagtail_mux/static/wagtail_mux/js`, with no build step.
+
+## Licence
+
+BSD 3-Clause. See [LICENSE](LICENSE).

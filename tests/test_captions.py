@@ -65,6 +65,18 @@ def test_upload_asks_for_captions_only_when_a_language_is_chosen(make_video, mux
     ]
 
 
+def test_caption_track_is_named_in_the_sites_language_not_the_editors(
+    make_video, mux_http
+):
+    from django.utils import translation
+
+    with translation.override("fr"):
+        settings = upload_settings(make_video(caption_language="de"), mux_http)
+    name = settings["inputs"][0]["generated_subtitles"][0]["name"]
+    assert type(name) is str
+    assert name == "German"
+
+
 def test_upload_can_ask_mux_to_detect_the_language(make_video, mux_http):
     settings = upload_settings(make_video(caption_language="auto"), mux_http)
     assert settings["inputs"] == [

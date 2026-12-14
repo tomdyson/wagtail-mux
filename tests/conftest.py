@@ -135,6 +135,8 @@ def mux_http(monkeypatch):
     http = mock.Mock(replies=[], calls=[])
 
     def call_api(self, path, method, **options):
+        # As mux-python would: a body that isn't plain JSON fails here.
+        json.dumps(options.get("body"))
         http.calls.append((method, path, options))
         data = http.replies.pop(0) if http.replies else None
         content = b"" if data is None else json.dumps({"data": data}).encode()

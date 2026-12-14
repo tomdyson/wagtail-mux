@@ -15,6 +15,8 @@ import urllib.error
 import urllib.request
 
 import mux_python
+from django.conf import settings
+from django.utils import translation
 from mux_python.exceptions import ApiException, NotFoundException
 
 from .conf import caption_language_name, get_setting, require_setting
@@ -81,8 +83,13 @@ def _meta(video):
 
 
 def _caption_settings(language_code):
-    # The name is what the player's captions menu shows.
-    name = "Captions" if language_code == "auto" else caption_language_name(language_code)
+    # The name is what the player's captions menu shows to viewers, so it is
+    # in the site's language, not that of whoever is using the admin.
+    with translation.override(settings.LANGUAGE_CODE):
+        if language_code == "auto":
+            name = "Captions"
+        else:
+            name = str(caption_language_name(language_code))
     return {"language_code": language_code, "name": name}
 
 
