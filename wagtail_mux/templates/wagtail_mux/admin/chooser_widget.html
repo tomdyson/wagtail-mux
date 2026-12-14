@@ -1,0 +1,16 @@
+{% extends "wagtailadmin/widgets/chooser.html" %}
+{% load wagtailadmin_tags %}
+
+{% block chosen_icon %}
+    <div class="chooser__preview mux-chooser__preview" role="presentation">
+        <img data-mux-chooser-thumb alt="" decoding="async" src="{{ preview.url }}" {% if not preview.url %}hidden{% endif %}>
+        {% icon name="media" classname="default" %}
+    </div>
+{% endblock chosen_icon %}
+
+{% block chosen_state_view %}
+    <div class="mux-chooser__text">
+        <div class="chooser__title" data-chooser-title id="{{ title_id }}">{{ display_title }}</div>
+        <div class="mux-chooser__note" data-mux-chooser-note>{{ preview.note }}</div>
+    </div>
+{% endblock %}

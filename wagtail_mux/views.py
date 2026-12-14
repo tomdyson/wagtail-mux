@@ -10,6 +10,7 @@ from django.utils.functional import cached_property
 from django.views.generic import TemplateView, View
 from wagtail.admin import messages
 from wagtail.admin.views import generic
+from wagtail.admin.views.generic import chooser as chooser_views
 from wagtail.admin.views.generic.base import WagtailAdminTemplateMixin
 from wagtail.admin.views.generic.permissions import PermissionCheckedMixin
 
@@ -17,6 +18,7 @@ from . import client, services
 from .columns import CaptionsColumn, PreviewColumn, StatusColumn, status_class
 from .conf import caption_language_name, get_setting
 from .models import CaptionStatus, VideoStatus, get_video_model
+from .widgets import chooser_preview
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +125,7 @@ class CreateView(generic.CreateView):
                 },
                 status=502,
             )
-        return JsonResponse({"upload_url": upload_url, **urls})
+        return JsonResponse({"upload_url": upload_url, "id": video.pk, **urls})
 
     def form_invalid(self, form):
         if self.is_upload_request:
@@ -138,6 +140,61 @@ class CreateView(generic.CreateView):
         context = super().get_context_data(**kwargs)
         context["uploader_script_url"] = get_setting("MUX_UPLOADER_SCRIPT_URL")
         return context
+
+
+class ChooserUploadMixin:
+    """Turns the chooser's "create" tab into an upload tab."""
+
+    creation_form_template_name = "wagtail_mux/admin/chooser_upload.html"
+    add_url_name = "mux_videos:add"
+
+    def get_creation_form_kwargs(self):
+        kwargs = super().get_creation_form_kwargs()
+        kwargs["for_user"] = self.request.user
+        return kwargs
+
+    def get_creation_form_context_data(self, form):
+        context = super().get_creation_form_context_data(form)
+        context["add_url"] = reverse(self.add_url_name)
+        context["uploader_script_url"] = get_setting("MUX_UPLOADER_SCRIPT_URL")
+        return context
+
+
+class ChosenPreviewMixin:
+    """Sends the chooser widget what it shows beside a chosen video's title."""
+
+    def get_chosen_response_data(self, item):
+        data = super().get_chosen_response_data(item)
+        data["preview"] = chooser_preview(item)
+        return data
+
+
+class ChooserCreateView(ChooserUploadMixin, ChosenPreviewMixin, chooser_views.CreateView):
+    """Answers the Upload tab's form.
+
+    The tab's upload box has usually created the video already, through the
+    add view, and names it in ``uploaded_video``: that video is the choice.
+    Submitted without a file, the form makes a video to upload to later.
+    """
+
+    def post(self, request):
+        uploaded = request.POST.get("uploaded_video")
+        if uploaded:
+            video = get_object_or_404(self.model_class, pk=uploaded)
+            return self.get_chosen_response(video)
+        return super().post(request)
+
+    def save_form(self, form):
+        form.instance.uploaded_by_user = self.request.user
+        return super().save_form(form)
+
+
+class ChosenView(ChosenPreviewMixin, chooser_views.ChosenView):
+    pass
+
+
+class ChosenMultipleView(ChosenPreviewMixin, chooser_views.ChosenMultipleView):
+    pass
 
 
 class IndexView(generic.IndexView):

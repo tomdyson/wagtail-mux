@@ -13,8 +13,5 @@
 
 {% block extra_js %}
     {{ block.super }}
-    {% if not error %}
-        <script src="{{ uploader_script_url }}" defer></script>
-        <script src="{% static 'wagtail_mux/js/uploader.js' %}" defer></script>
-    {% endif %}
+    {% if not error %}<script src="{% static 'wagtail_mux/js/uploader.js' %}" defer></script>{% endif %}
 {% endblock %}

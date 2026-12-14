@@ -125,7 +125,10 @@ Spanish, Italian, Portuguese, German and French stable and the rest beta.
 
 ## Using videos in pages
 
-A foreign key gets the chooser automatically:
+A foreign key gets the chooser automatically. The chooser lists videos with
+their thumbnails, and has an **Upload** tab, so an editor can add a video
+without leaving the page they are writing. A chosen video shows its
+thumbnail and length, or what it is waiting for.
 
 ```python
 from wagtail.admin.panels import FieldPanel

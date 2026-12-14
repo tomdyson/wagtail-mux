@@ -2,15 +2,16 @@
 {% load static %}
 
 {% block form_content %}
-    {{ block.super }}
-    <div class="w-field__wrapper w-mb-8">
-        <h2 class="w-field__label">File</h2>
-        {% include "wagtail_mux/admin/_uploader.html" with form_id="w-editor-form" %}
+    <div data-mux-upload-scope>
+        {{ block.super }}
+        <div class="w-field__wrapper w-mb-8">
+            <h2 class="w-field__label">File</h2>
+            {% include "wagtail_mux/admin/_uploader.html" with create_url=action_url %}
+        </div>
     </div>
 {% endblock %}
 
 {% block extra_js %}
     {{ block.super }}
-    <script src="{{ uploader_script_url }}" defer></script>
     <script src="{% static 'wagtail_mux/js/uploader.js' %}" defer></script>
 {% endblock %}

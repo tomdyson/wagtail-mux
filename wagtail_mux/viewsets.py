@@ -5,8 +5,9 @@ from wagtail.admin.viewsets.model import ModelViewSet
 
 from . import views
 from .columns import CaptionsColumn, PreviewColumn, StatusColumn
-from .forms import get_video_form
+from .forms import get_chooser_upload_form, get_video_form
 from .models import get_video_model
+from .widgets import MuxVideoChooserAdapter, MuxVideoChooserWidget
 
 
 class MuxVideoViewSet(ModelViewSet):
@@ -87,11 +88,15 @@ class ChooserColumnsMixin:
         ]
 
 
-class MuxVideoChooseView(ChooserColumnsMixin, chooser_views.ChooseView):
+class MuxVideoChooseView(
+    views.ChooserUploadMixin, ChooserColumnsMixin, chooser_views.ChooseView
+):
     pass
 
 
-class MuxVideoChooseResultsView(ChooserColumnsMixin, chooser_views.ChooseResultsView):
+class MuxVideoChooseResultsView(
+    views.ChooserUploadMixin, ChooserColumnsMixin, chooser_views.ChooseResultsView
+):
     pass
 
 
@@ -104,6 +109,15 @@ class MuxVideoChooserViewSet(ChooserViewSet):
     per_page = 20
     choose_view_class = MuxVideoChooseView
     choose_results_view_class = MuxVideoChooseResultsView
+    chosen_view_class = views.ChosenView
+    chosen_multiple_view_class = views.ChosenMultipleView
+    create_view_class = views.ChooserCreateView
+    base_widget_class = MuxVideoChooserWidget
+    widget_telepath_adapter_class = MuxVideoChooserAdapter
+    # The "create" tab holds the upload box.
+    creation_form_class = get_chooser_upload_form()
+    creation_tab_label = "Upload"
+    create_action_label = "Add without a file"
 
 
 mux_video_viewset = MuxVideoViewSet("mux_videos")

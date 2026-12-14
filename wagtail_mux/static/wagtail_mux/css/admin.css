@@ -106,7 +106,11 @@
   list-style: disc;
 }
 
-.mux-upload-started .footer {
+.mux-upload-started .mux-upload__fallback {
+  display: none;
+}
+
+body:has(.mux-upload-started) #w-editor-form .footer {
   display: none;
 }
 
@@ -235,4 +239,40 @@
 
 .mux-changed {
   grid-column: 1 / -1;
+}
+
+/* A chosen video on a form */
+.mux-video-chooser .mux-chooser__preview {
+  position: relative;
+  width: 8rem;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 0.3125rem;
+  background: var(--w-color-surface-header);
+}
+
+.mux-video-chooser .mux-chooser__preview img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mux-video-chooser .mux-chooser__preview img[hidden] {
+  display: none;
+}
+
+.mux-chooser__text {
+  min-width: 0;
+}
+
+.mux-chooser__note {
+  color: var(--w-color-text-meta);
+  font-size: 0.875rem;
+}
+
+.mux-chooser__note:empty {
+  display: none;
 }

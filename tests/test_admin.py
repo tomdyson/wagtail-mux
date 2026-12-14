@@ -115,7 +115,7 @@ def test_add_page_has_the_form_and_the_upload_box_together(admin):
     html = admin.get(url("add")).content.decode()
     assert "<mux-uploader" in html
     assert "wagtail_mux/js/uploader.js" in html
-    assert 'data-form="w-editor-form"' in html
+    assert f'data-create-url="{url("add")}"' in html
     assert "Leave blank to use the file" in html
 
 
@@ -130,6 +130,7 @@ def test_choosing_a_file_creates_the_video_and_returns_where_to_send_it(admin):
     assert response.status_code == 200
     assert response.json() == {
         "upload_url": "https://storage.example/u/1",
+        "id": video.pk,
         "edit_url": url("edit", video.pk),
         "status_url": url("status", video.pk),
     }
@@ -666,3 +667,106 @@ def test_collection_field_is_hidden_when_there_is_only_one(admin, ready_video):
     response = admin.post(url("add"), {"title": "No collection posted", "playback_policy": "public"})
     assert response.status_code == 302
     assert MuxVideo.objects.get(title="No collection posted").collection.is_root()
+
+
+# The chooser: what a chosen video looks like, and uploading from inside it
+
+
+def chooser_url(name, *args):
+    return reverse(f"mux_video_chooser:{name}", args=args)
+
+
+def test_chosen_video_comes_back_with_a_thumbnail_and_its_length(admin, ready_video):
+    response = admin.get(chooser_url("chosen", ready_video.pk))
+    result = response.json()["result"]
+    assert result["title"] == "Purcell chaconne"
+    assert result["preview"] == {
+        "url": "https://image.mux.com/public-1/thumbnail.jpg?width=320",
+        "note": "5:12",
+    }
+
+
+@pytest.mark.parametrize(
+    "fields, note",
+    [
+        ({}, "No file yet"),
+        ({"upload_id": "u1", "source_filename": "a.mov"}, "Uploading"),
+        ({"status": "preparing", "asset_id": "a1"}, "Processing"),
+        ({"status": "errored", "asset_id": "a1"}, "Failed"),
+        (
+            {
+                "status": "ready",
+                "asset_id": "a1",
+                "public_playback_id": "p1",
+                "audio_only": True,
+                "duration": 14,
+            },
+            "Audio · 0:14",
+        ),
+    ],
+)
+def test_chosen_video_that_cannot_play_yet_says_why(make_video, fields, note):
+    from wagtail_mux.widgets import chooser_preview
+
+    assert chooser_preview(make_video(**fields)) == {"url": "", "note": note}
+
+
+def test_chooser_widget_renders_the_chosen_video_with_its_thumbnail(ready_video):
+    from wagtail_mux.viewsets import mux_video_chooser_viewset
+
+    widget = mux_video_chooser_viewset.widget_class()
+    html = widget.render("video", ready_video.pk, attrs={"id": "id_video"})
+    assert 'src="https://image.mux.com/public-1/thumbnail.jpg?width=320"' in html
+    assert "data-mux-chooser-note>5:12<" in html
+    assert 'new MuxVideoChooser("id_video"' in html
+    media = str(widget.media)
+    assert "wagtail_mux/js/chooser.js" in media
+    assert "wagtail_mux/js/uploader.js" in media
+
+
+def test_chooser_block_uses_the_same_widget_through_telepath():
+    from wagtail.admin.telepath import JSContext
+
+    from wagtail_mux.blocks import MuxVideoChooserBlock
+
+    context = JSContext()
+    packed = context.pack(MuxVideoChooserBlock().widget)
+    assert packed["_type"] == "wagtail_mux.widgets.MuxVideoChooser"
+    assert "wagtail_mux/js/chooser.js" in str(context.media)
+
+
+def test_chooser_has_an_upload_tab_with_the_upload_box(admin):
+    html = admin.get(chooser_url("choose")).json()["html"]
+    assert "Upload" in html
+    assert "<mux-uploader" in html
+    assert 'data-then="choose"' in html
+    assert f'data-create-url="{url("add")}"' in html
+    assert 'name="uploaded_video"' in html
+
+
+def test_upload_tab_chooses_the_video_its_upload_box_created(admin, make_video):
+    video = make_video(title="Just uploaded", upload_id="u1", source_filename="a.mov")
+    response = admin.post(chooser_url("create"), {"uploaded_video": video.pk})
+    data = response.json()
+    assert data["step"] == "chosen"
+    assert data["result"]["id"] == str(video.pk)
+    assert data["result"]["preview"]["note"] == "Uploading"
+    assert MuxVideo.objects.count() == 1
+
+
+def test_upload_tab_without_a_file_makes_a_video_to_upload_to_later(admin):
+    response = admin.post(chooser_url("create"), form(title="For later"))
+    data = response.json()
+    assert data["step"] == "chosen"
+    video = MuxVideo.objects.get()
+    assert (video.title, video.status) == ("For later", "waiting")
+    assert video.uploaded_by_user.username == "admin"
+    assert data["result"]["preview"]["note"] == "No file yet"
+
+
+def test_upload_tab_shows_the_form_again_when_it_is_wrong(admin):
+    response = admin.post(chooser_url("create"), form(title=""))
+    data = response.json()
+    assert data["step"] == "reshow_creation_form"
+    assert "Give the video a title." in data["htmlFragment"]
+    assert "<mux-uploader" in data["htmlFragment"]

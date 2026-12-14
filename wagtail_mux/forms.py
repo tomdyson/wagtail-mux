@@ -85,3 +85,17 @@ def get_video_form(for_update=False):
         model.admin_edit_form_fields if for_update else model.admin_create_form_fields
     )
     return modelform_factory(model, form=BaseMuxVideoForm, fields=list(fields))
+
+
+def get_chooser_upload_form():
+    """The form in the chooser's Upload tab: the add form, plus the ID of the
+    video that the tab's upload box has just created."""
+    return type(
+        "MuxVideoChooserUploadForm",
+        (get_video_form(),),
+        {
+            "uploaded_video": forms.CharField(
+                required=False, widget=forms.HiddenInput
+            )
+        },
+    )

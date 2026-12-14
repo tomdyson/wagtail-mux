@@ -1,8 +1,10 @@
 <div class="mux-upload" data-mux-upload
-     {% if form_id %}data-form="{{ form_id }}"{% endif %}
+     data-uploader-script="{{ uploader_script_url }}"
+     data-create-url="{{ create_url|default:'' }}"
      data-upload-url="{{ upload_url|default:'' }}"
      data-status-url="{{ status_url|default:'' }}"
-     data-edit-url="{{ edit_url|default:'' }}">
+     data-edit-url="{{ edit_url|default:'' }}"
+     {% if then %}data-then="{{ then }}"{% endif %}>
     {% csrf_token %}
     <mux-uploader></mux-uploader>
     <p class="mux-upload__hint">The file goes straight from this browser to Mux. Keep this page open until the upload finishes.</p>
