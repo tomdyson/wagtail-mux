@@ -106,8 +106,8 @@ Your template might look something like this:
 - [x] Enable
   [direct upload](https://docs.mux.com/guides/video/upload-files-directly) from
   admin screen
-- [ ] Record demo
-- [ ] Remove page models, simplify migrations
+- [x] Record demo
+- [ ] Remove page models and sample templates, simplify migrations
 - [ ] Create package
   - needs `mux-python==2.0.0rc1` and `wagtail-modelchooser`
 - [ ] Handle updates in webhook (e.g. subtitles added)

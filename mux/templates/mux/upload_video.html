@@ -1,0 +1,71 @@
+{% extends "modeladmin/create.html" %}
+{% load static %}
+
+{% block form %}
+
+    <ul class="objects">
+        <li class="object required">
+            <input id="location" type="hidden" placeholder="Mux Upload URL" value="{{upload_url}}"/>
+            <label for="picker">Choose a video:</label>
+            <input id="picker" type="file" />
+        </li>
+        <li class="object" style="margin-top: 20px">
+            <progress id="progress" value="0" max="100" style="visibility:hidden"></progress>
+            <p id="percentage" style="margin-top: 10px"></p>
+            <p id="message" style="margin-top: 20px"></p>
+        </li>
+    </ul>
+
+    <script src="https://unpkg.com/@mux/upchunk@2"></script>
+    <script>
+        function formatBytes(bytes, decimals = 2) {
+            // https://stackoverflow.com/a/18650828/181793
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const dm = decimals < 0 ? 0 : decimals;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+        }
+        const picker = document.getElementById('picker');
+        picker.onchange = () => {
+            // https://github.com/muxinc/upchunk/blob/master/example/script.js
+            const endpoint = document.getElementById('location').value;
+            const file = picker.files[0];
+            const fileSize = formatBytes(file.size);
+            document.getElementById('progress').style.visibility = 'visible';
+
+            const upload = UpChunk.createUpload({
+                endpoint,
+                file,
+                chunkSize: 5120,
+            });
+
+            // subscribe to events
+            upload.on('error', err => {
+                console.error('Something went wrong:', err.detail);
+            });
+
+            upload.on('progress', ({ detail: progress }) => {
+                document.getElementById('percentage').innerHTML = `
+                    Upload progress: <b>${progress.toPrecision(3)}%</b> of <b>${fileSize}</b>
+                `;
+                document.getElementById('progress').value = progress.toPrecision(3);
+            });
+
+            upload.on('attempt', ({ detail }) => {
+                // console.log('There was an attempt!', detail);
+            });
+
+            upload.on('success', () => {
+                message = `Your upload is complete, 
+                    and should appear in the 
+                    <a href = "/admin/mux/video/">video listing</a> shortly.`;
+                document.getElementById('message').innerHTML = message;
+            });
+        };
+    </script>
+
+    {% block footer %}{% endblock %}
+
+{% endblock %}

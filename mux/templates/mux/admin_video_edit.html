@@ -1,0 +1,9 @@
+{% extends "modeladmin/edit.html" %}
+
+{% block form %}
+    {% comment %} Add a thumbnail to the top of the standard model form {% endcomment %}
+    <div class="object" style="margin-top: 20px; margin-bottom: 20px">
+        {{ instance.thumbnail_medium }}
+    </div>
+    {{ block.super }}
+{% endblock %}
