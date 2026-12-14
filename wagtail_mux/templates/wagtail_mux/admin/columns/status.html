@@ -1,0 +1,5 @@
+{% load wagtailadmin_tags %}
+<td>
+    {% status video.get_status_display classname=status_class %}
+    {% if video.status == "errored" and video.error_message %}<span class="mux-cell-note">{{ video.error_message|truncatechars:60 }}</span>{% endif %}
+</td>

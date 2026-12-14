@@ -6,6 +6,7 @@ from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
+from django.utils.functional import cached_property
 from django.views.generic import TemplateView, View
 from wagtail.admin import messages
 from wagtail.admin.views import generic
@@ -13,8 +14,9 @@ from wagtail.admin.views.generic.base import WagtailAdminTemplateMixin
 from wagtail.admin.views.generic.permissions import PermissionCheckedMixin
 
 from . import client, services
+from .columns import CaptionsColumn, PreviewColumn, StatusColumn, status_class
 from .conf import caption_language_name, get_setting
-from .models import get_video_model
+from .models import CaptionStatus, VideoStatus, get_video_model
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +33,37 @@ def describe_error(error):
     return "Mux could not be reached or returned an error. Try again shortly."
 
 
+def cors_origin(request):
+    """The origin Mux should accept this video's file from."""
+    return get_setting("MUX_UPLOAD_CORS_ORIGIN") or (
+        f"{request.scheme}://{request.get_host()}"
+    )
+
+
+def video_state(video):
+    """Changes whenever the edit screen would show something different."""
+    return "|".join(
+        [
+            video.status,
+            video.caption_status,
+            "words" if video.transcript else "",
+            video.playback_id,
+        ]
+    )
+
+
+def is_unsettled(video):
+    """True while Mux is still working on the video or its captions."""
+    return (
+        video.status == VideoStatus.PREPARING
+        or (video.status == VideoStatus.WAITING and bool(video.upload_id))
+        or video.caption_status == CaptionStatus.PREPARING
+    )
+
+
 def status_payload(video, edit_url):
     return {
+        "state": video_state(video),
         "status": video.status,
         "status_display": video.get_status_display(),
         "error": video.error_message,
@@ -43,25 +74,89 @@ def status_payload(video, edit_url):
 
 
 class CreateView(generic.CreateView):
-    """Step one of an upload: name the video. The file comes next."""
+    """Describe a video and choose its file, on one page.
+
+    The page's script posts the form when a file is chosen, and is told
+    where at Mux to send the file. Submitted the ordinary way, the form
+    makes a video with no file, to be uploaded later.
+    """
 
     page_title = "Add a video"
-    submit_button_label = "Continue"
+    submit_button_label = "Save without a file"
     submit_button_active_label = "Saving…"
     success_message = None
     upload_url_name = None
+    status_url_name = None
+
+    @property
+    def is_upload_request(self):
+        return self.request.headers.get("X-Mux-Upload") == "1"
 
     def save_instance(self):
         self.form.instance.uploaded_by_user = self.request.user
         return super().save_instance()
 
     def get_success_url(self):
-        return reverse(self.upload_url_name, args=[self.object.pk])
+        return self.get_edit_url()
+
+    def get_edit_url(self):
+        return reverse(self.edit_url_name, args=[self.object.pk])
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        if not self.is_upload_request:
+            return response
+        video = self.object
+        urls = {
+            "edit_url": self.get_edit_url(),
+            "status_url": reverse(self.status_url_name, args=[video.pk]),
+        }
+        try:
+            upload_url = services.start_upload(video, cors_origin(self.request))
+        except MUX_ERRORS as e:
+            logger.exception("Could not start a Mux upload")
+            return JsonResponse(
+                {
+                    "error": "The video was added, but its upload could not be "
+                    f"started. {describe_error(e)} Open the video to try again.",
+                    **urls,
+                },
+                status=502,
+            )
+        return JsonResponse({"upload_url": upload_url, **urls})
+
+    def form_invalid(self, form):
+        if self.is_upload_request:
+            errors = {
+                (form.fields[name].label if name in form.fields else name): messages
+                for name, messages in form.errors.items()
+            }
+            return JsonResponse({"errors": errors}, status=400)
+        return super().form_invalid(form)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["uploader_script_url"] = get_setting("MUX_UPLOADER_SCRIPT_URL")
+        return context
+
+
+class IndexView(generic.IndexView):
+    @cached_property
+    def columns(self):
+        return [
+            PreviewColumn("preview", label="Preview"),
+            self._get_title_column("title"),
+            StatusColumn("status", label="Status", sort_key="status"),
+            CaptionsColumn("captions", label="Captions"),
+            self._get_custom_column("playback_policy"),
+            self._get_custom_column("created_at"),
+        ]
 
 
 class EditView(generic.EditView):
     upload_url_name = None
     refresh_url_name = None
+    status_url_name = None
 
     def save_instance(self):
         # Compare with what is stored, rather than trusting the form's idea of
@@ -124,6 +219,15 @@ class EditView(generic.EditView):
         context["video"] = video
         context["upload_url"] = reverse(self.upload_url_name, args=[video.pk])
         context["refresh_url"] = reverse(self.refresh_url_name, args=[video.pk])
+        context["status_url"] = reverse(self.status_url_name, args=[video.pk])
+        context["status_class"] = status_class(video)
+        context["state"] = video_state(video)
+        context["watch"] = is_unsettled(video)
+        context["upload_started"] = (
+            video.status == VideoStatus.WAITING
+            and bool(video.upload_id)
+            and bool(video.source_filename)
+        )
         context["player_script_url"] = get_setting("MUX_PLAYER_SCRIPT_URL")
         context["caption_language_name"] = caption_language_name(
             video.caption_language
@@ -190,7 +294,7 @@ class UploadView(VideoActionMixin, WagtailAdminTemplateMixin, TemplateView):
         self.upload_url = None
         self.error = None
         try:
-            self.upload_url = services.start_upload(self.video, self.get_cors_origin())
+            self.upload_url = services.start_upload(self.video, cors_origin(request))
         except MUX_ERRORS as e:
             logger.exception("Could not start a Mux upload")
             self.error = describe_error(e)
@@ -198,11 +302,6 @@ class UploadView(VideoActionMixin, WagtailAdminTemplateMixin, TemplateView):
             messages.success(request, "This video already has a file.")
             return redirect(self.get_edit_url(self.video))
         return super().get(request, *args, **kwargs)
-
-    def get_cors_origin(self):
-        return get_setting("MUX_UPLOAD_CORS_ORIGIN") or (
-            f"{self.request.scheme}://{self.request.get_host()}"
-        )
 
     def get_page_subtitle(self):
         return self.video.title
@@ -249,7 +348,7 @@ class StatusView(VideoActionMixin, View):
         if filename and not video.source_filename:
             video.source_filename = filename[:255]
             video.save(update_fields=["source_filename", "updated_at"])
-        if not video.is_ready:
+        if is_unsettled(video) or not video.is_ready:
             try:
                 services.refresh_video(video)
             except MUX_ERRORS as e:

@@ -17,6 +17,16 @@ class BaseMuxVideoForm(WagtailAdminModelForm):
             del self.fields["collection"]
         if "caption_language" in self.fields:
             self.fields["caption_language"] = self.caption_language_field()
+        if self.instance.pk is None and "title" in self.fields:
+            # On the add page the title can come from the file's name.
+            self.fields["title"].required = False
+            self.fields["title"].help_text = "Leave blank to use the file's name."
+
+    def clean_title(self):
+        title = self.cleaned_data.get("title", "").strip()
+        if not title:
+            raise ValidationError("Give the video a title.")
+        return title
 
     def caption_language_field(self):
         """A choice of the languages Mux can write captions in."""

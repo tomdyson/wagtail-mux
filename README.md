@@ -69,12 +69,15 @@ only the videos uploaded through it.
 
 ## Adding a video
 
-**Videos → Add video** asks for a title and whether playback is public or
-signed, then shows an upload box. The file goes from the browser directly to
-Mux. When Mux has finished processing, the video shows as *Ready*.
+**Videos → Add video** is one page: a title, whether playback is public or
+signed, captions, and a box to drop the file on. Choosing the file creates
+the video and sends the file from the browser directly to Mux. Leave the
+title blank to use the file's name.
 
-Without a webhook (on a laptop, say) the upload page asks Mux for progress
-itself, and the edit screen has a **Check with Mux** button.
+When the upload finishes you land on the video's edit screen, which follows
+Mux's progress by itself and shows the player once the video is ready. With
+a webhook the site hears from Mux directly; without one (on a laptop, say)
+the screen asks Mux while it is open, and has a **Check with Mux** button.
 
 Each video records the name of the uploaded file and who added it. A file
 with no picture is marked audio-only and gets an audio player.
@@ -82,8 +85,9 @@ with no picture is marked audio-only and gets an audio player.
 On the edit screen:
 
 - **Title**: changing it also relabels the asset in the Mux dashboard.
-- **Poster time**: the second of the video to use as its still image. It is
-  saved to the asset at Mux as well, so the Mux dashboard and players
+- **Poster time**: the second of the video to use as its still image. Pause
+  the player where you want it and press **Use this frame as the poster**. It
+  is saved to the asset at Mux as well, so the Mux dashboard and players
   elsewhere show the same frame.
 - **Captions**: see below.
 - **Collection**: for filing and filtering videos. Permissions are for all

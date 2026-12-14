@@ -51,7 +51,45 @@ def test_index_lists_videos_with_thumbnail_and_status(admin, ready_video, make_v
     assert "Purcell chaconne" in html
     assert "https://image.mux.com/public-1/thumbnail.jpg?width=320" in html
     assert "Waiting for a file" in html
-    assert "0:05:12" in html
+    assert "No file yet" in html  # where a thumbnail would be
+    assert '<span class="mux-thumb__duration">5:12</span>' in html
+    assert "w-status--primary" in html  # ready
+    assert "mux-status--waiting" in html
+
+
+def test_index_says_what_each_video_is_waiting_for(admin, make_video):
+    make_video(title="Processing", status="preparing", asset_id="a2")
+    make_video(
+        title="Broken", status="errored", asset_id="a3", error_message="No video track"
+    )
+    make_video(
+        title="Spoken",
+        status="ready",
+        asset_id="a4",
+        public_playback_id="p4",
+        caption_language="en",
+        caption_status="preparing",
+    )
+    html = admin.get(url("index")).content.decode()
+    assert "mux-thumb--preparing" in html
+    assert "mux-status--errored" in html
+    assert "No video track" in html
+    assert "English (being written)" in html
+
+
+def test_admin_loads_the_package_stylesheet_everywhere(admin):
+    from django.urls import reverse as django_reverse
+
+    html = admin.get(django_reverse("wagtailadmin_home")).content.decode()
+    assert "wagtail_mux/css/admin.css" in html
+
+
+@pytest.mark.parametrize(
+    "seconds, shown",
+    [(None, ""), (15.1, "0:15"), (312.4, "5:12"), (3765, "1:02:45")],
+)
+def test_lengths_read_like_a_player(db, seconds, shown):
+    assert MuxVideo(duration=seconds).duration_display == shown
 
 
 def test_index_search_finds_by_title(admin, ready_video, make_video):
@@ -70,13 +108,84 @@ def test_menu_has_a_videos_item(admin):
 # Adding and uploading
 
 
-def test_add_creates_a_waiting_video_and_goes_to_the_upload_page(admin):
+UPLOAD = {"HTTP_X_MUX_UPLOAD": "1"}  # how the add page's script posts the form
+
+
+def test_add_page_has_the_form_and_the_upload_box_together(admin):
+    html = admin.get(url("add")).content.decode()
+    assert "<mux-uploader" in html
+    assert "wagtail_mux/js/uploader.js" in html
+    assert 'data-form="w-editor-form"' in html
+    assert "Leave blank to use the file" in html
+
+
+def test_choosing_a_file_creates_the_video_and_returns_where_to_send_it(admin):
+    with mock.patch.object(
+        mux_client,
+        "create_direct_upload",
+        return_value={"id": "upload-1", "url": "https://storage.example/u/1"},
+    ) as create:
+        response = admin.post(url("add"), form(title="Choros no.1"), **UPLOAD)
+    video = MuxVideo.objects.get()
+    assert response.status_code == 200
+    assert response.json() == {
+        "upload_url": "https://storage.example/u/1",
+        "edit_url": url("edit", video.pk),
+        "status_url": url("status", video.pk),
+    }
+    assert (video.title, video.status, video.upload_id) == (
+        "Choros no.1",
+        "waiting",
+        "upload-1",
+    )
+    assert video.uploaded_by_user.username == "admin"
+    # Mux is told to accept the file only from this admin's own origin.
+    assert create.call_args.args[1] == "http://testserver"
+
+
+def test_choosing_a_file_with_a_bad_form_explains_and_creates_nothing(admin, settings):
+    settings.MUX_SIGNING_KEY_ID = None
+    response = admin.post(
+        url("add"), form(title="Private", playback_policy="signed"), **UPLOAD
+    )
+    assert response.status_code == 400
+    errors = response.json()["errors"]
+    assert "MUX_SIGNING_KEY_ID" in errors["Playback"][0]
+    assert not MuxVideo.objects.exists()
+
+
+def test_choosing_a_file_when_mux_is_down_keeps_the_video_for_later(admin):
+    with mock.patch.object(
+        mux_client,
+        "create_direct_upload",
+        side_effect=mux_client.ApiException(status=500),
+    ):
+        response = admin.post(url("add"), form(title="Choros no.1"), **UPLOAD)
+    video = MuxVideo.objects.get()
+    assert response.status_code == 502
+    data = response.json()
+    assert "could not be started" in data["error"]
+    assert data["edit_url"] == url("edit", video.pk)
+    assert "upload_url" not in data
+
+
+def test_saving_the_add_form_without_a_file_goes_to_the_video(admin):
     response = admin.post(url("add"), form(title="Choros no.1"))
     video = MuxVideo.objects.get()
     assert response.status_code == 302
-    assert response.url == url("upload", video.pk)
+    assert response.url == url("edit", video.pk)
     assert (video.title, video.status, video.asset_id) == ("Choros no.1", "waiting", "")
     assert video.uploaded_by_user.username == "admin"
+
+
+def test_a_video_needs_a_title_unless_the_file_supplies_one(admin, ready_video):
+    response = admin.post(url("add"), form(title=""))
+    assert response.status_code == 200
+    assert "Give the video a title." in response.content.decode()
+    assert MuxVideo.objects.count() == 1
+    # On the edit form it is required as usual.
+    response = admin.post(url("edit", ready_video.pk), form(title=""))
+    assert response.status_code == 200
 
 
 def test_signed_policy_needs_a_signing_key(admin, settings):
@@ -105,8 +214,10 @@ def test_upload_page_hands_the_browser_a_mux_upload_address(admin, make_video):
         response = admin.get(url("upload", video.pk))
     assert response.status_code == 200
     html = response.content.decode()
-    assert 'endpoint="https://storage.example/u/1?token=x"' in html
-    assert url("status", video.pk) in html
+    assert 'data-upload-url="https://storage.example/u/1?token=x"' in html
+    assert f'data-status-url="{url("status", video.pk)}"' in html
+    assert f'data-edit-url="{url("edit", video.pk)}"' in html
+    assert "wagtail_mux/js/uploader.js" in html
     # Mux is told to accept the file only from this admin's own origin.
     assert create.call_args.args[1] == "http://testserver"
 
@@ -313,13 +424,72 @@ def test_status_post_records_the_file_name_once(admin, make_video):
     assert video.source_filename == "01 Choros no.1.mov"
 
 
-def test_upload_page_sends_the_file_name(admin, make_video):
-    with mock.patch.object(
-        mux_client, "create_direct_upload", return_value={"id": "u", "url": "https://up"}
-    ):
-        html = admin.get(url("upload", make_video().pk)).content.decode()
-    assert "uploadstart" in html
-    assert "filename: file.name" in html
+def test_upload_script_sends_the_file_name_and_fills_a_blank_title():
+    from django.contrib.staticfiles import finders
+
+    script = open(finders.find("wagtail_mux/js/uploader.js")).read()
+    assert "filename: file.name" in script
+    assert "titleFrom(file.name)" in script
+
+
+# The edit screen following a video Mux is still working on
+
+
+def edit_root(admin, video):
+    html = admin.get(url("edit", video.pk)).content.decode()
+    return html[html.index("data-mux-edit") :].split(">", 1)[0], html
+
+
+def test_edit_page_watches_a_video_that_is_still_processing(admin, make_video):
+    video = make_video(status="preparing", asset_id="a1")
+    root, html = edit_root(admin, video)
+    assert 'data-watch="true"' in root
+    assert f'data-status-url="{url("status", video.pk)}"' in root
+    assert "Mux is processing this video." in html
+
+
+def test_edit_page_watches_captions_being_written(admin, ready_video):
+    ready_video.caption_language = "en"
+    ready_video.caption_status = "preparing"
+    ready_video.save()
+    root, html = edit_root(admin, ready_video)
+    assert 'data-watch="true"' in root
+
+
+def test_edit_page_of_a_settled_video_does_not_poll(admin, ready_video, make_video):
+    root, html = edit_root(admin, ready_video)
+    assert 'data-watch="false"' in root
+    assert "Use this frame as the poster" in html
+    assert f'data-mux-copy="{ready_video.playback_id}"' in html
+    root, html = edit_root(admin, make_video())
+    assert 'data-watch="false"' in root
+    assert "This video has no file yet." in html
+
+
+def test_edit_page_right_after_an_upload_says_the_file_is_arriving(admin, make_video):
+    video = make_video(upload_id="upload-1", source_filename="set-one.mov")
+    root, html = edit_root(admin, video)
+    assert 'data-watch="true"' in root
+    assert "Mux is receiving set-one.mov." in html
+    assert "This video has no file yet." not in html
+
+
+def test_status_changes_its_state_when_the_screen_would_change(admin, ready_video):
+    before = admin.get(url("status", ready_video.pk)).json()["state"]
+    ready_video.caption_status = "preparing"
+    ready_video.caption_language = "en"
+    ready_video.save()
+    after = admin.get(url("status", ready_video.pk)).json()["state"]
+    assert before != after
+
+
+def test_status_post_asks_mux_while_captions_are_being_written(admin, ready_video):
+    ready_video.caption_language = "en"
+    ready_video.caption_status = "preparing"
+    ready_video.save()
+    with mock.patch.object(services, "refresh_video") as refresh:
+        admin.post(url("status", ready_video.pk))
+    refresh.assert_called_once()
 
 
 # A site's own video model

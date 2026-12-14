@@ -1,10 +1,10 @@
 from django.urls import path
-from wagtail.admin.ui.tables import Column
 from wagtail.admin.views.generic import chooser as chooser_views
 from wagtail.admin.viewsets.chooser import ChooserViewSet
 from wagtail.admin.viewsets.model import ModelViewSet
 
 from . import views
+from .columns import CaptionsColumn, PreviewColumn, StatusColumn
 from .forms import get_video_form
 from .models import get_video_model
 
@@ -16,14 +16,9 @@ class MuxVideoViewSet(ModelViewSet):
     menu_order = 350
     add_to_admin_menu = True
     copy_view_enabled = False
-    list_display = [
-        "title",
-        "admin_thumbnail",
-        "status",
-        Column("duration_display", label="Length"),
-        "playback_policy",
-        "created_at",
-    ]
+    list_display = ["title", "status", "playback_policy", "created_at"]
+    index_view_class = views.IndexView
+    create_template_name = "wagtail_mux/admin/add.html"
     list_filter = ["status", "playback_policy", "collection"]
     add_view_class = views.CreateView
     edit_view_class = views.EditView
@@ -35,13 +30,16 @@ class MuxVideoViewSet(ModelViewSet):
 
     def get_add_view_kwargs(self, **kwargs):
         return super().get_add_view_kwargs(
-            upload_url_name=self.get_url_name("upload"), **kwargs
+            upload_url_name=self.get_url_name("upload"),
+            status_url_name=self.get_url_name("status"),
+            **kwargs,
         )
 
     def get_edit_view_kwargs(self, **kwargs):
         return super().get_edit_view_kwargs(
             upload_url_name=self.get_url_name("upload"),
             refresh_url_name=self.get_url_name("refresh"),
+            status_url_name=self.get_url_name("status"),
             **kwargs,
         )
 
@@ -79,10 +77,13 @@ class MuxVideoViewSet(ModelViewSet):
 class ChooserColumnsMixin:
     @property
     def columns(self):
-        return super().columns + [
-            Column("admin_thumbnail", label="Preview"),
-            Column("get_status_display", label="Status"),
-            Column("duration_display", label="Length"),
+        title, *others = super().columns
+        return [
+            PreviewColumn("preview", label="Preview"),
+            title,
+            StatusColumn("status", label="Status"),
+            CaptionsColumn("captions", label="Captions"),
+            *others,
         ]
 
 

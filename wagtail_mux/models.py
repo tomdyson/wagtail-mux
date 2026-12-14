@@ -1,5 +1,4 @@
 import uuid
-from datetime import timedelta
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -250,9 +249,14 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
 
     @property
     def duration_display(self):
+        """'5:12', or '1:02:45' for an hour or more."""
         if self.duration is None:
             return ""
-        return str(timedelta(seconds=round(self.duration)))
+        minutes, seconds = divmod(round(self.duration), 60)
+        hours, minutes = divmod(minutes, 60)
+        if hours:
+            return f"{hours}:{minutes:02d}:{seconds:02d}"
+        return f"{minutes}:{seconds:02d}"
 
     def admin_thumbnail(self, width=160):
         if not self.is_playable:
