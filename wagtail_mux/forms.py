@@ -1,9 +1,10 @@
+from django import forms
 from django.core.exceptions import ValidationError
 from django.forms.models import modelform_factory
 from wagtail.admin.forms import WagtailAdminModelForm
 from wagtail.models import Collection
 
-from .conf import get_setting
+from .conf import caption_language_name, caption_languages, get_setting
 from .models import PlaybackPolicy, get_video_model
 
 
@@ -14,6 +15,29 @@ class BaseMuxVideoForm(WagtailAdminModelForm):
         # nothing to choose, so the field goes.
         if "collection" in self.fields and Collection.objects.count() < 2:
             del self.fields["collection"]
+        if "caption_language" in self.fields:
+            self.fields["caption_language"] = self.caption_language_field()
+
+    def caption_language_field(self):
+        """A choice of the languages Mux can write captions in."""
+        model_field = self.fields["caption_language"]
+        choices = [("", "No captions")] + caption_languages()
+        current = self.instance.caption_language
+        if current and current not in dict(choices):
+            # Captions that came with an imported asset, in another language.
+            choices.append((current, caption_language_name(current)))
+        help_text = model_field.help_text
+        if self.instance.caption_track_id:
+            help_text += (
+                " Choosing another language, or none, deletes the captions "
+                "this video has now."
+            )
+        return forms.ChoiceField(
+            choices=choices,
+            required=False,
+            label=model_field.label,
+            help_text=help_text,
+        )
 
     def clean_playback_policy(self):
         policy = self.cleaned_data["playback_policy"]

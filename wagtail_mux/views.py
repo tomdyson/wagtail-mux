@@ -13,7 +13,7 @@ from wagtail.admin.views.generic.base import WagtailAdminTemplateMixin
 from wagtail.admin.views.generic.permissions import PermissionCheckedMixin
 
 from . import client, services
-from .conf import get_setting
+from .conf import caption_language_name, get_setting
 from .models import get_video_model
 
 logger = logging.getLogger(__name__)
@@ -69,10 +69,18 @@ class EditView(generic.EditView):
         stored = (
             get_video_model()
             ._default_manager.filter(pk=self.form.instance.pk)
-            .values("playback_policy", "title", "thumbnail_time")
+            .values("playback_policy", "title", "thumbnail_time", "caption_language")
             .first()
         ) or {}
         video = super().save_instance()
+        if video.caption_language != stored.get("caption_language"):
+            # Before the file is uploaded this only resets what is stored
+            # here; the upload itself then asks for the captions.
+            self.tell_mux(
+                self.change_captions,
+                video,
+                "The captions setting was saved here but not changed at Mux.",
+            )
         if not video.asset_id:
             return video
         if video.playback_policy != stored.get("playback_policy"):
@@ -95,6 +103,14 @@ class EditView(generic.EditView):
             )
         return video
 
+    def change_captions(self, video):
+        if services.set_captions(video):
+            messages.success(
+                self.request,
+                "Mux is writing the captions, which takes about a tenth of the "
+                "video's length. The transcript appears here when they are done.",
+            )
+
     def tell_mux(self, action, video, failure):
         try:
             action(video)
@@ -109,6 +125,9 @@ class EditView(generic.EditView):
         context["upload_url"] = reverse(self.upload_url_name, args=[video.pk])
         context["refresh_url"] = reverse(self.refresh_url_name, args=[video.pk])
         context["player_script_url"] = get_setting("MUX_PLAYER_SCRIPT_URL")
+        context["caption_language_name"] = caption_language_name(
+            video.caption_language
+        )
         return context
 
 

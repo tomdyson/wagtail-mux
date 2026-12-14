@@ -9,12 +9,13 @@ local record of each Mux asset, and use them in Wagtail pages.
 - A `{% mux_player %}` template tag.
 - **Public or signed playback**, set per video and changeable later.
 - A **poster time** per video, and audio-only files played as audio.
+- **Captions** written by Mux, per video and off unless you choose a
+  language, with the transcript stored and searchable.
 - A **swappable video model**, so a site can add its own fields.
 - A **webhook** endpoint that checks Mux's signature, and a `mux_sync` command
   for catching up.
 
-Needs Wagtail 8.1 or later. Live streaming, captions and transcripts are not
-covered.
+Needs Wagtail 8.1 or later. Live streaming is not covered.
 
 ## Install
 
@@ -84,8 +85,39 @@ On the edit screen:
 - **Poster time**: the second of the video to use as its still image. It is
   saved to the asset at Mux as well, so the Mux dashboard and players
   elsewhere show the same frame.
+- **Captions**: see below.
 - **Collection**: for filing and filtering videos. Permissions are for all
   videos, not per collection.
+
+## Captions and transcripts
+
+Mux can write captions from the speech in a video, at no extra charge. They
+are off unless you choose a language in the **Captions** field, on the add
+form or later on the edit screen. Nothing is captioned automatically.
+
+- Chosen before the upload, the captions are asked for with the file. Chosen
+  later, Mux is asked when you save. Either way they take about a tenth of
+  the video's length to arrive.
+- Viewers turn them on and off in the player. Mux Player shows them when the
+  video starts; pass `default_hidden_captions=True` to `{% mux_player %}` to
+  start with them off.
+- The words are stored on the video as `transcript` and indexed, so the
+  admin's search box, the chooser and Wagtail search all find a video by
+  what is said in it. Print it with `{{ video.transcript|linebreaks }}`.
+  `video.get_captions_url` is the address of the timed WebVTT file.
+- Changing the language, or choosing *No captions*, deletes the captions at
+  Mux and the transcript here.
+- Captions that came with an imported asset are picked up, transcript
+  included.
+
+Mux says the captions work well for reasonably clear speech and less well
+over music, noise or long silences, and that they should be in the language
+spoken, not a translation. The transcript is Mux's and can't be corrected
+here. A video has one caption track in this package; other text tracks on
+the asset still appear in the player.
+
+`MUX_CAPTION_LANGUAGES` sets which languages are offered. Mux calls English,
+Spanish, Italian, Portuguese, German and French stable and the rest beta.
 
 ## Using videos in pages
 
@@ -197,6 +229,7 @@ stays empty.
 | `MUX_IMPORT_UNKNOWN_ASSETS` | `True` | Make records for assets created outside this site. |
 | `MUX_DELETE_ASSET_ON_DELETE` | `True` | Deleting a video in the admin deletes the asset at Mux. |
 | `MUX_UPLOAD_CORS_ORIGIN` | `None` | Origin allowed to upload; defaults to the admin's own. |
+| `MUX_CAPTION_LANGUAGES` | `None` | `(code, name)` pairs to offer for captions; `None` offers every language Mux can transcribe. |
 | `MUX_TEST_ASSETS` | `False` | Create Mux test assets (free, watermarked, short-lived). |
 | `MUX_PLAYER_SCRIPT_URL`, `MUX_UPLOADER_SCRIPT_URL` | jsDelivr | Where the two web components load from. |
 
@@ -207,7 +240,8 @@ and the upload host, or point the two URL settings at copies you host.
 ## Keeping in step with Mux
 
 Webhooks do the work: `video.asset.created`, `ready`, `updated`, `errored` and
-`deleted`, and `video.upload.asset_created`. Each request's `Mux-Signature`
+`deleted`, `video.upload.asset_created`, and for captions
+`video.asset.track.created`, `ready`, `errored`, `skipped` and `deleted`. Each request's `Mux-Signature`
 is checked against `MUX_WEBHOOK_SECRET`; anything unsigned, wrongly signed or
 more than five minutes old gets a 403.
 

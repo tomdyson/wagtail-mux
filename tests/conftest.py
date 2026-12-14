@@ -50,7 +50,11 @@ def no_calls_to_mux(monkeypatch):
     def refuse(self, resource_path, method, *args, **kwargs):
         raise AssertionError(f"A test tried to reach Mux: {method} {resource_path}")
 
+    def refuse_get(url, timeout):
+        raise AssertionError(f"A test tried to fetch {url}")
+
     monkeypatch.setattr(mux_python.ApiClient, "call_api", refuse)
+    monkeypatch.setattr("wagtail_mux.client._http_get", refuse_get)
 
 
 @pytest.fixture
@@ -101,3 +105,19 @@ def asset_payload(**overrides):
     }
     asset.update(overrides)
     return asset
+
+
+def caption_track(**overrides):
+    """A caption track as Mux describes it, on an asset and in webhooks."""
+    track = {
+        "id": "text-1",
+        "type": "text",
+        "text_type": "subtitles",
+        "text_source": "generated_vod",
+        "language_code": "en",
+        "name": "English",
+        "status": "ready",
+        "asset_id": "asset-1",
+    }
+    track.update(overrides)
+    return track

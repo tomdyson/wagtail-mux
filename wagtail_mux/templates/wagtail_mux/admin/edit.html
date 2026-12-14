@@ -28,8 +28,31 @@
             {% elif video.resolution %}<dt>Resolution</dt><dd>{{ video.resolution }}{% if video.aspect_ratio %} ({{ video.aspect_ratio }}){% endif %}</dd>{% endif %}
             {% if video.source_filename %}<dt>File</dt><dd>{{ video.source_filename }}</dd>{% endif %}
             <dt>Added</dt><dd>{{ video.created_at|date:"j F Y" }}{% if video.uploaded_by_user %} by {{ video.uploaded_by_user }}{% endif %}</dd>
+            {% if video.caption_language %}
+                <dt>Captions</dt>
+                <dd>
+                    {{ caption_language_name }}:
+                    {% if video.caption_status == "ready" %}ready
+                    {% elif video.caption_status == "preparing" %}being written
+                    {% elif video.caption_status == "errored" %}failed ({{ video.caption_error }}). To try again, set Captions to "No captions", save, then choose the language again.
+                    {% else %}to be written once the video is ready
+                    {% endif %}
+                </dd>
+            {% endif %}
             {% if video.asset_id %}<dt>Mux asset</dt><dd><code>{{ video.asset_id }}</code></dd>{% endif %}
         </dl>
+
+        {% if video.has_captions %}
+            <details class="w-mt-4">
+                <summary style="display: list-item; list-style: revert; cursor: pointer; font-weight: 600;">Transcript{% if not video.transcript %} (none yet){% endif %}</summary>
+                {% if video.transcript %}
+                    <div class="w-mt-2" style="max-height: 20rem; overflow: auto; white-space: pre-wrap; padding: 0.75rem 1rem; border: 1px solid var(--w-color-border-furniture); border-radius: 0.3125rem;">{{ video.transcript }}</div>
+                    <p class="w-mt-2"><a href="{{ video.get_captions_url }}" target="_blank" rel="noopener">Captions with timings (WebVTT)</a></p>
+                {% else %}
+                    <p class="w-mt-2">Mux found no words, or they have not been fetched yet. "Check with Mux" fetches them.</p>
+                {% endif %}
+            </details>
+        {% endif %}
 
         <form action="{{ refresh_url }}" method="post" class="w-mt-4">
             {% csrf_token %}

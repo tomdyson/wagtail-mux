@@ -26,6 +26,14 @@ ASSET_EVENTS = {
     "video.asset.errored",
 }
 
+TRACK_EVENTS = {
+    "video.asset.track.created",
+    "video.asset.track.ready",
+    "video.asset.track.errored",
+    "video.asset.track.skipped",
+    "video.asset.track.deleted",
+}
+
 
 def parse_signature_header(header):
     """'t=1565220904,v1=20c75c…' → (1565220904, ['20c75c…'])."""
@@ -73,6 +81,9 @@ def handle_event(event_type, data, obj=None):
     if event_type == "video.asset.deleted":
         asset_id = data.get("id") or (obj or {}).get("id")
         return "deleted" if services.delete_for_asset(asset_id) else "ignored"
+    if event_type in TRACK_EVENTS:
+        deleted = event_type == "video.asset.track.deleted"
+        return "updated" if services.sync_track(data, deleted=deleted) else "ignored"
     if event_type == "video.upload.asset_created":
         return "linked" if services.link_upload(data) else "ignored"
     return "ignored"

@@ -4,10 +4,13 @@ Kept in one module so that the rest of the package, and its tests, never
 touch the SDK directly.
 """
 
+import urllib.error
+import urllib.request
+
 import mux_python
 from mux_python.exceptions import ApiException, NotFoundException
 
-from .conf import get_setting, require_setting
+from .conf import caption_language_name, get_setting, require_setting
 
 __all__ = [
     "ApiException",
@@ -21,7 +24,17 @@ __all__ = [
     "delete_playback_id",
     "update_asset_meta",
     "set_thumbnail_time",
+    "generate_captions",
+    "delete_track",
+    "get_transcript",
+    "TranscriptError",
 ]
+
+STREAM_HOST = "https://stream.mux.com"
+
+
+class TranscriptError(Exception):
+    """The words of a caption track could not be fetched."""
 
 
 def _api_client():
@@ -35,6 +48,13 @@ def _meta(video):
     # Mux shows these in its dashboard and in Mux Data. They can be read by
     # browsers, so nothing private goes in them.
     return mux_python.AssetMetadata(title=video.title[:512], external_id=str(video.uid))
+
+
+def _caption_settings(language_code):
+    # A plain dict, not the SDK's model: mux-python 5.3 refuses "auto".
+    # The name is what the player's captions menu shows.
+    name = "Captions" if language_code == "auto" else caption_language_name(language_code)
+    return {"language_code": language_code, "name": name}
 
 
 def _assets_api():
@@ -52,6 +72,10 @@ def create_direct_upload(video, cors_origin):
         "passthrough": str(video.uid),
         "meta": _meta(video),
     }
+    if video.caption_language:
+        asset_settings["inputs"] = [
+            {"generated_subtitles": [_caption_settings(video.caption_language)]}
+        ]
     quality = get_setting("MUX_VIDEO_QUALITY")
     if quality:
         asset_settings["video_quality"] = quality
@@ -133,3 +157,40 @@ def set_thumbnail_time(asset_id, seconds):
             body={"thumbnail_time": float(seconds)},
             **options,
         )
+
+
+def generate_captions(asset_id, audio_track_id, language_code):
+    """Ask Mux to write captions for an asset it already has.
+
+    Returns the new text tracks, which start out "preparing".
+    """
+    body = {"generated_subtitles": [_caption_settings(language_code)]}
+    response = _assets_api().generate_asset_track_subtitles(
+        asset_id, audio_track_id, body
+    )
+    return [track.to_dict() for track in response.data or []]
+
+
+def delete_track(asset_id, track_id):
+    _assets_api().delete_asset_track(asset_id, track_id)
+
+
+def _http_get(url, timeout):
+    request = urllib.request.Request(url, headers={"User-Agent": "wagtail-mux"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
+def get_transcript(playback_id, track_id, token=None, timeout=4):
+    """The words of a ready caption track, as plain text.
+
+    A signed playback ID needs a playback token. The timeout is short because
+    this is called while answering a webhook, which Mux gives five seconds.
+    """
+    url = f"{STREAM_HOST}/{playback_id}/text/{track_id}.txt"
+    if token:
+        url += f"?token={token}"
+    try:
+        return _http_get(url, timeout).decode("utf-8", errors="replace").strip()
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise TranscriptError(f"Could not fetch the transcript: {e}") from e

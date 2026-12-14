@@ -14,6 +14,7 @@ from . import signing
 from .conf import default_playback_policy
 
 IMAGE_HOST = "https://image.mux.com"
+STREAM_HOST = "https://stream.mux.com"
 
 
 class VideoStatus(models.TextChoices):
@@ -28,6 +29,13 @@ class PlaybackPolicy(models.TextChoices):
     SIGNED = "signed", "Signed"
 
 
+class CaptionStatus(models.TextChoices):
+    # '' means no captions have been asked for.
+    PREPARING = "preparing", "Being written"
+    READY = "ready", "Ready"
+    ERRORED = "errored", "Failed"
+
+
 class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
     """A local record of one Mux asset.
 
@@ -38,6 +46,7 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
 
     Status = VideoStatus
     PlaybackPolicy = PlaybackPolicy
+    CaptionStatus = CaptionStatus
 
     # Sent to Mux as the asset's passthrough and external_id, so the asset can
     # be matched to this record even when sites share one Mux environment.
@@ -57,6 +66,16 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
         verbose_name="Poster time",
         help_text="The second of the video to use as its still image. "
         "Leave blank for the middle of the video.",
+    )
+    # A language code Mux can transcribe ("en"), "auto", or '' for no captions.
+    # The admin form offers the languages in MUX_CAPTION_LANGUAGES.
+    caption_language = models.CharField(
+        max_length=20,
+        blank=True,
+        verbose_name="Captions",
+        help_text="Mux writes captions from the speech in the video, for viewers "
+        "to turn on in the player. Their words are kept here as a transcript, "
+        "which search can find. They are less accurate over music.",
     )
 
     # Where it came from
@@ -98,14 +117,37 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
     resolution = models.CharField(max_length=20, blank=True, editable=False)
     audio_only = models.BooleanField(default=False, editable=False)
     error_message = models.TextField(blank=True, editable=False)
+    caption_track_id = models.CharField(max_length=255, blank=True, editable=False)
+    caption_status = models.CharField(
+        max_length=10, choices=CaptionStatus.choices, blank=True, editable=False
+    )
+    caption_error = models.TextField(blank=True, editable=False)
+    transcript = models.TextField(
+        blank=True, editable=False, help_text="The words of the captions"
+    )
 
     # The fields on the admin's two forms. A subclass adds its own to both.
-    admin_create_form_fields = ["title", "playback_policy", "collection"]
-    admin_edit_form_fields = ["title", "playback_policy", "thumbnail_time", "collection"]
+    admin_create_form_fields = [
+        "title",
+        "playback_policy",
+        "caption_language",
+        "collection",
+    ]
+    admin_edit_form_fields = [
+        "title",
+        "playback_policy",
+        "thumbnail_time",
+        "caption_language",
+        "collection",
+    ]
 
     search_fields = CollectionMember.search_fields + [
         index.SearchField("title"),
         index.AutocompleteField("title"),
+        # Both kinds, so that the admin's search box, which matches as you
+        # type, finds spoken words too.
+        index.SearchField("transcript"),
+        index.AutocompleteField("transcript"),
         index.FilterField("status"),
     ]
 
@@ -174,6 +216,27 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
     @property
     def poster_url(self):
         return self.get_thumbnail_url()
+
+    # Captions
+
+    @property
+    def has_captions(self):
+        return self.caption_status == CaptionStatus.READY and bool(
+            self.caption_track_id
+        )
+
+    def get_captions_url(self, extension="vtt"):
+        """URL of the captions at Mux: 'vtt' with timings, 'txt' without. Or ''."""
+        playback_id = (
+            self.playback_id or self.public_playback_id or self.signed_playback_id
+        )
+        if not (self.has_captions and playback_id):
+            return ""
+        url = f"{STREAM_HOST}/{playback_id}/text/{self.caption_track_id}.{extension}"
+        if playback_id == self.signed_playback_id:
+            # The same kind of token as for playing the video.
+            url += "?token=" + signing.playback_token(playback_id)
+        return url
 
     @property
     def css_aspect_ratio(self):

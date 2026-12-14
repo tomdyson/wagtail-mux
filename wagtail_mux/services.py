@@ -8,11 +8,12 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
 
-from . import client
+from . import client, signing
 from .conf import get_setting
-from .models import PlaybackPolicy, VideoStatus, get_video_model
+from .models import CaptionStatus, PlaybackPolicy, VideoStatus, get_video_model
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,14 @@ ASSET_STATUSES = {
     "preparing": VideoStatus.PREPARING,
     "ready": VideoStatus.READY,
     "errored": VideoStatus.ERRORED,
+}
+
+# "skipped" is Mux declining to write captions, for a video without sound.
+TRACK_STATUSES = {
+    "preparing": CaptionStatus.PREPARING,
+    "ready": CaptionStatus.READY,
+    "errored": CaptionStatus.ERRORED,
+    "skipped": CaptionStatus.ERRORED,
 }
 
 
@@ -84,6 +93,8 @@ def apply_asset(video, asset, save=True):
     tracks = asset.get("tracks")
     if tracks and video.status == VideoStatus.READY:
         video.audio_only = not any(t.get("type") == "video" for t in tracks)
+    if tracks:
+        _apply_tracks(video, tracks)
 
     errors = asset.get("errors") or {}
     messages = errors.get("messages") or []
@@ -138,12 +149,15 @@ def sync_asset(asset, allow_import=None):
     video = find_video(asset)
     if video:
         apply_asset(video, asset)
+        settle_captions(video)
         return video, False
     if allow_import is None:
         allow_import = get_setting("MUX_IMPORT_UNKNOWN_ASSETS")
     if not allow_import:
         return None, False
-    return import_asset(asset), True
+    video = import_asset(asset)
+    settle_captions(video)
+    return video, True
 
 
 def link_upload(upload):
@@ -186,11 +200,21 @@ def start_upload(video, cors_origin):
                 link_upload(upload)
                 video.refresh_from_db()
                 return None
-            if upload.get("status") == "waiting" and upload.get("url"):
+            # An upload URL carries the captions choice made when it was
+            # created; one made before the choice changed is no use.
+            carries_captions = video.caption_status == CaptionStatus.PREPARING
+            if (
+                upload.get("status") == "waiting"
+                and upload.get("url")
+                and carries_captions == bool(video.caption_language)
+            ):
                 return upload["url"]
     upload = client.create_direct_upload(video, cors_origin)
     video.upload_id = upload["id"]
-    video.save(update_fields=["upload_id", "updated_at"])
+    if video.caption_language:
+        # Asked for with the upload, so not to be asked for again.
+        video.caption_status = CaptionStatus.PREPARING
+    video.save()
     return upload["url"]
 
 
@@ -214,6 +238,7 @@ def refresh_video(video):
             video.save()
             return video
         apply_asset(video, asset)
+        settle_captions(video)
     return video
 
 
@@ -255,3 +280,202 @@ def push_thumbnail_time(video):
         return False
     client.set_thumbnail_time(video.asset_id, video.thumbnail_time)
     return True
+
+
+# Captions
+#
+# A video has at most one caption track here: the one Mux writes from its
+# speech. Any others on the asset still show in the player's captions menu.
+
+
+def _is_caption_track(track):
+    return (
+        track.get("type") == "text"
+        and (track.get("text_type") or "subtitles") == "subtitles"
+    )
+
+
+def _is_generated(track):
+    return str(track.get("text_source") or "").startswith("generated")
+
+
+def _clear_captions(video):
+    video.caption_track_id = ""
+    video.caption_status = ""
+    video.caption_error = ""
+    video.transcript = ""
+
+
+def _apply_tracks(video, tracks):
+    """Find the video's caption track among an asset's tracks."""
+    captions = [
+        t for t in tracks if _is_caption_track(t) and t.get("status") != "deleted"
+    ]
+    if video.caption_track_id:
+        for track in captions:
+            if track.get("id") == video.caption_track_id:
+                apply_track(video, track)
+                return
+        if video.caption_status != CaptionStatus.PREPARING:
+            # Someone removed the captions at Mux.
+            _clear_captions(video)
+            video.caption_language = ""
+        return
+    generated = [t for t in captions if _is_generated(t)]
+    if video.caption_language:
+        # Waiting for the captions this site asked for.
+        candidates = generated
+    else:
+        # An asset that arrived with captions, however they were made.
+        candidates = generated or captions
+    if candidates:
+        apply_track(video, candidates[0])
+
+
+def apply_track(video, track, deleted=False):
+    """Copy what Mux says about a caption track onto its video.
+
+    Returns False, having changed nothing, if the track is not this video's
+    caption track. Does not save.
+    """
+    if not _is_caption_track(track):
+        return False
+    track_id = track.get("id") or ""
+    if not track_id:
+        return False
+    status = "deleted" if deleted else track.get("status")
+    if video.caption_track_id:
+        if track_id != video.caption_track_id:
+            return False
+    elif status == "deleted" or (video.caption_language and not _is_generated(track)):
+        return False
+
+    if status == "deleted":
+        _clear_captions(video)
+        video.caption_language = ""
+        return True
+    if status not in TRACK_STATUSES:
+        return False
+
+    if track_id != video.caption_track_id:
+        video.caption_track_id = track_id
+        video.transcript = ""
+    video.caption_status = TRACK_STATUSES[status]
+    if not video.caption_language:
+        video.caption_language = track.get("language_code") or "auto"
+    if video.caption_status == CaptionStatus.ERRORED:
+        error = track.get("error") or {}
+        video.caption_error = (
+            "; ".join(error.get("messages") or [])
+            or error.get("type")
+            or ("No speech track to caption" if status == "skipped" else "Unknown")
+        )
+        video.transcript = ""
+    else:
+        video.caption_error = ""
+    return True
+
+
+def sync_track(track, deleted=False):
+    """News of one track, from a webhook. Returns its video, or None."""
+    video = None
+    if track.get("asset_id"):
+        video = _videos().filter(asset_id=track["asset_id"]).first()
+    if video is None and track.get("id"):
+        video = _videos().filter(caption_track_id=track["id"]).first()
+    if video is None or not apply_track(video, track, deleted=deleted):
+        return None
+    video.save()
+    settle_captions(video)
+    return video
+
+
+def request_captions(video):
+    """Ask Mux to write captions for a video whose asset is ready.
+
+    Returns True if it was asked. A video that isn't ready yet is asked for
+    when it is, by ``settle_captions``.
+    """
+    if not (video.caption_language and video.asset_id and video.is_ready):
+        return False
+    asset = client.get_asset(video.asset_id)
+    audio = [t for t in asset.get("tracks") or [] if t.get("type") == "audio"]
+    if not audio:
+        video.caption_status = CaptionStatus.ERRORED
+        video.caption_error = "This video has no sound to caption."
+        video.save()
+        return False
+    audio_track = next((t for t in audio if t.get("primary")), audio[0])
+    tracks = client.generate_captions(
+        video.asset_id, audio_track["id"], video.caption_language
+    )
+    video.caption_track_id = (tracks[0].get("id") or "") if tracks else ""
+    video.caption_status = CaptionStatus.PREPARING
+    video.caption_error = ""
+    video.transcript = ""
+    video.save()
+    return True
+
+
+def fetch_transcript(video):
+    """Store the words of a video's captions. Returns True if it did."""
+    playback_id = (
+        video.playback_id or video.public_playback_id or video.signed_playback_id
+    )
+    if not (video.has_captions and playback_id):
+        return False
+    token = None
+    if playback_id == video.signed_playback_id:
+        token = signing.playback_token(playback_id)
+    video.transcript = client.get_transcript(
+        playback_id, video.caption_track_id, token
+    )
+    video.save()
+    return True
+
+
+def settle_captions(video):
+    """Do whatever a video's captions are waiting for.
+
+    Called whenever news of the asset arrives: it asks for captions that were
+    chosen before the asset was ready, and fetches the words of captions that
+    are. A failure is logged rather than raised, because the news itself has
+    been dealt with; the next news, or "Check with Mux", tries again.
+    """
+    try:
+        if (
+            video.is_ready
+            and video.caption_language
+            and not video.caption_status
+            and not video.caption_track_id
+        ):
+            request_captions(video)
+        elif video.has_captions and not video.transcript:
+            fetch_transcript(video)
+    except client.ApiException as e:
+        logger.warning("Could not ask Mux for captions for video %s: %s", video.pk, e)
+        status = getattr(e, "status", None) or 0
+        if 400 <= status < 500 and status not in (401, 403, 429):
+            # Mux won't do it for this asset, so don't keep asking.
+            video.caption_status = CaptionStatus.ERRORED
+            video.caption_error = "Mux refused to write captions for this video."
+            video.save()
+    except (client.TranscriptError, ImproperlyConfigured) as e:
+        logger.warning("Could not fetch the transcript of video %s: %s", video.pk, e)
+
+
+def set_captions(video):
+    """Make the asset's captions match the video's caption language.
+
+    For when the language has changed: the old captions and their transcript
+    go, and new ones are asked for. Returns True if Mux was asked to write
+    captions now, rather than later or not at all.
+    """
+    if video.caption_track_id and video.asset_id:
+        try:
+            client.delete_track(video.asset_id, video.caption_track_id)
+        except client.NotFoundException:
+            pass  # Already gone from Mux.
+    _clear_captions(video)
+    video.save()
+    return request_captions(video)
