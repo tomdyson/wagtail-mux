@@ -1,6 +1,7 @@
 # wagtail-mux
 
 [![PyPI](https://img.shields.io/pypi/v/wagtail-mux.svg)](https://pypi.org/project/wagtail-mux/)
+[![Tests](https://github.com/tomdyson/wagtail-mux/actions/workflows/test.yml/badge.svg)](https://github.com/tomdyson/wagtail-mux/actions/workflows/test.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
 Video for [Wagtail](https://wagtail.org/), hosted by [Mux](https://www.mux.com/).
@@ -29,7 +30,7 @@ video.
 - **Kept in step with Mux** by a webhook that checks Mux's signature, with
   a `mux_sync` command for catching up.
 
-Needs Wagtail 8.1 or later and Python 3.10 or later. Live streaming is not
+Needs Wagtail 8.1 or later, which means Python 3.11 or later. Live streaming is not
 covered.
 
 | | |
