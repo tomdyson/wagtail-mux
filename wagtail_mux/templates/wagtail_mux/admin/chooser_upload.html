@@ -1,0 +1,32 @@
+{% load i18n wagtailadmin_tags %}
+{# The chooser's Upload tab. Based on wagtailadmin/generic/chooser/creation_form.html. #}
+<section
+    id="tab-{{ view.creation_tab_id }}"
+    class="w-tabs__panel"
+    role="tabpanel"
+    hidden
+    aria-labelledby="tab-label-{{ view.creation_tab_id }}"
+    data-w-tabs-target="panel"
+    data-action="w-focus:focus->w-tabs#selectInside"
+>
+    {% include "wagtailadmin/shared/non_field_errors.html" with form=creation_form %}
+    <form data-chooser-modal-creation-form data-mux-upload-scope action="{{ create_action_url }}" method="POST" novalidate>
+        {% csrf_token %}
+        {% for field in creation_form.hidden_fields %}{{ field }}{% endfor %}
+
+        <ul class="fields">
+            {% for field in creation_form.visible_fields %}
+                <li>{% formattedfield field %}</li>
+            {% endfor %}
+            <li>
+                <div class="w-field__wrapper">
+                    <h2 class="w-field__label">{% trans "File" %}</h2>
+                    {% include "wagtail_mux/admin/_uploader.html" with create_url=add_url then="choose" %}
+                </div>
+            </li>
+            <li class="mux-upload__fallback">
+                <button type="submit" class="button button-secondary">{{ create_action_label }}</button>
+            </li>
+        </ul>
+    </form>
+</section>

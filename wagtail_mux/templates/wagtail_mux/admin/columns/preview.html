@@ -1,0 +1,19 @@
+{% load i18n wagtailadmin_tags %}
+<td>
+    <div class="mux-thumb mux-thumb--{{ video.status }}">
+        {% if video.is_playable and not video.audio_only %}
+            <img src="{{ thumbnail_url }}" alt="" loading="lazy">
+        {% elif video.is_playable %}
+            {% icon name="media" %}<span>{% trans "Audio" %}</span>
+        {% elif video.status == "errored" %}
+            {% icon name="warning" %}<span>{% trans "Failed" %}</span>
+        {% elif video.status == "preparing" %}
+            {% icon name="spinner" %}<span>{% trans "Processing" %}</span>
+        {% elif video.is_ready %}
+            {% icon name="warning" %}<span>{% trans "Preview unavailable" %}</span>
+        {% else %}
+            {% icon name="upload" %}<span>{% trans "No file yet" %}</span>
+        {% endif %}
+        {% if video.is_playable and video.duration_display %}<span class="mux-thumb__duration">{{ video.duration_display }}</span>{% endif %}
+    </div>
+</td>

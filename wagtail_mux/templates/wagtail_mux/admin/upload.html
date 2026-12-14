@@ -1,0 +1,17 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load i18n static %}
+
+{% block main_content %}
+    {% if error %}
+        <p class="help-block help-critical">{% blocktrans trimmed %}The upload could not be started. {{ error }}{% endblocktrans %}</p>
+        <p><a href="{{ edit_url }}" class="button button-secondary">{% trans "Back to the video" %}</a></p>
+    {% else %}
+        <p class="w-mb-4">{% blocktrans trimmed with title=video.title %}Choose the file for <strong>{{ title }}</strong>.{% endblocktrans %}</p>
+        {% include "wagtail_mux/admin/_uploader.html" %}
+    {% endif %}
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    {% if not error %}<script src="{% static 'wagtail_mux/js/uploader.js' %}" defer></script>{% endif %}
+{% endblock %}

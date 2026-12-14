@@ -1,0 +1,10 @@
+{% if video %}<mux-player
+    playback-id="{{ video.playback_id }}"
+    {% if tokens.playback %}playback-token="{{ tokens.playback }}"{% endif %}
+    {% if tokens.thumbnail %}thumbnail-token="{{ tokens.thumbnail }}"
+    storyboard-token="{{ tokens.storyboard }}"{% endif %}
+    {% if thumbnail_time is not None %}thumbnail-time="{{ thumbnail_time|stringformat:'s' }}"{% endif %}
+    stream-type="on-demand"
+    metadata-video-id="{{ video.asset_id }}"
+    metadata-video-title="{{ video.title }}"
+    {% if video.audio_only %}audio style="width: 100%;"{% else %}style="aspect-ratio: {{ video.css_aspect_ratio }}; width: 100%;"{% endif %}{{ attributes }}></mux-player>{% endif %}

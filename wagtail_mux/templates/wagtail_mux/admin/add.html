@@ -1,0 +1,17 @@
+{% extends "wagtailadmin/generic/create.html" %}
+{% load i18n static %}
+
+{% block form_content %}
+    <div data-mux-upload-scope>
+        {{ block.super }}
+        <div class="w-field__wrapper w-mb-8">
+            <h2 class="w-field__label">{% trans "File" %}</h2>
+            {% include "wagtail_mux/admin/_uploader.html" with create_url=action_url %}
+        </div>
+    </div>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'wagtail_mux/js/uploader.js' %}" defer></script>
+{% endblock %}

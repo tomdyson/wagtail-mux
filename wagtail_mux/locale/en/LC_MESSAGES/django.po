@@ -1,0 +1,442 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-14 17:45+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, python-format
+msgid "%(language)s (failed)"
+msgstr ""
+
+#, python-format
+msgid "%(language)s (being written)"
+msgstr ""
+
+msgid "English"
+msgstr ""
+
+msgid "Spanish"
+msgstr ""
+
+msgid "Italian"
+msgstr ""
+
+msgid "Portuguese"
+msgstr ""
+
+msgid "German"
+msgstr ""
+
+msgid "French"
+msgstr ""
+
+msgid "Detect the language"
+msgstr ""
+
+msgid "Bulgarian"
+msgstr ""
+
+msgid "Catalan"
+msgstr ""
+
+msgid "Croatian"
+msgstr ""
+
+msgid "Czech"
+msgstr ""
+
+msgid "Danish"
+msgstr ""
+
+msgid "Dutch"
+msgstr ""
+
+msgid "Finnish"
+msgstr ""
+
+msgid "Greek"
+msgstr ""
+
+msgid "Norwegian"
+msgstr ""
+
+msgid "Polish"
+msgstr ""
+
+msgid "Romanian"
+msgstr ""
+
+msgid "Russian"
+msgstr ""
+
+msgid "Slovak"
+msgstr ""
+
+msgid "Swedish"
+msgstr ""
+
+msgid "Turkish"
+msgstr ""
+
+msgid "Ukrainian"
+msgstr ""
+
+msgid ""
+"Changing playback cancels the pending upload. You will need to upload the "
+"file again."
+msgstr ""
+
+msgid "Leave blank to use the file's name."
+msgstr ""
+
+msgid "Give the video a title."
+msgstr ""
+
+msgid "No captions"
+msgstr ""
+
+#, python-format
+msgid ""
+"%(help)s Choosing another language, or none, deletes the captions this video "
+"has now."
+msgstr ""
+
+msgid ""
+"Signed playback needs the MUX_SIGNING_KEY_ID and MUX_SIGNING_PRIVATE_KEY "
+"settings."
+msgstr ""
+
+#, python-format
+msgid ""
+"The poster time must fall inside the video, which is %(seconds)s seconds "
+"long."
+msgstr ""
+
+msgid "The poster time must fall inside the video."
+msgstr ""
+
+msgid "Waiting for a file"
+msgstr ""
+
+msgid "Processing"
+msgstr ""
+
+msgid "Ready"
+msgstr ""
+
+msgid "Failed"
+msgstr ""
+
+msgid "Public"
+msgstr ""
+
+msgid "Signed"
+msgstr ""
+
+msgid "Being written"
+msgstr ""
+
+msgid "Playback"
+msgstr ""
+
+msgid ""
+"Public: anyone who has the video's address can play it. Signed: it plays "
+"only on pages of this site."
+msgstr ""
+
+msgid "Poster time"
+msgstr ""
+
+msgid ""
+"The second of the video to use as its still image. Leave blank for the "
+"middle of the video."
+msgstr ""
+
+msgid "Captions"
+msgstr ""
+
+msgid ""
+"Mux writes captions from the speech in the video, for viewers to turn on in "
+"the player. Their words are kept here as a transcript, which search can "
+"find. They are less accurate over music."
+msgstr ""
+
+msgid "The name of the file that was uploaded"
+msgstr ""
+
+msgid "Uploaded by"
+msgstr ""
+
+msgid "Length in seconds"
+msgstr ""
+
+msgid "The words of the captions"
+msgstr ""
+
+msgid "video"
+msgstr ""
+
+msgid "videos"
+msgstr ""
+
+msgid "Audio"
+msgstr ""
+
+msgid "Preview"
+msgstr ""
+
+msgid ""
+"The file goes straight from this browser to Mux. Keep this page open until "
+"the upload finishes."
+msgstr ""
+
+msgid "File"
+msgstr ""
+
+msgid "Preview unavailable"
+msgstr ""
+
+msgid "No file yet"
+msgstr ""
+
+msgid ""
+"Mux has finished with this video. <a href=\"\">Reload the page</a> to see "
+"it; anything you haven't saved will be lost."
+msgstr ""
+
+msgid "Use this frame as the poster"
+msgstr ""
+
+#, python-format
+msgid "Mux is receiving %(name)s."
+msgstr ""
+
+#, python-format
+msgid ""
+"This page will show the video when it is ready. If the upload was "
+"interrupted, <a href=\"%(upload_url)s\">upload the file again</a>."
+msgstr ""
+
+msgid "This video has no file yet."
+msgstr ""
+
+msgid "Upload the file"
+msgstr ""
+
+msgid "Mux is processing this video."
+msgstr ""
+
+msgid ""
+"It usually takes a minute or two. This page will show the video when it is "
+"ready; you can carry on editing or leave."
+msgstr ""
+
+msgid "Mux could not process this video."
+msgstr ""
+
+#, python-format
+msgid ""
+"This video is set to %(policy)s playback, but its Mux asset has no "
+"%(policy)s playback ID. Save the form with the playback setting you want."
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Length"
+msgstr ""
+
+msgid "Kind"
+msgstr ""
+
+msgid "Audio only"
+msgstr ""
+
+msgid "Resolution"
+msgstr ""
+
+msgid "ready"
+msgstr ""
+
+msgid "being written"
+msgstr ""
+
+#, python-format
+msgid ""
+"failed (%(reason)s). To try again, set Captions to \"No captions\", save, "
+"then choose the language again."
+msgstr ""
+
+msgid "to be written once the video is ready"
+msgstr ""
+
+msgid "Added"
+msgstr ""
+
+#, python-format
+msgid "%(date)s by %(user)s"
+msgstr ""
+
+msgid "Playback ID"
+msgstr ""
+
+msgid "Copy"
+msgstr ""
+
+msgid "Asset ID"
+msgstr ""
+
+msgid "Transcript"
+msgstr ""
+
+msgid "Transcript (none yet)"
+msgstr ""
+
+msgid "Captions with timings (WebVTT)"
+msgstr ""
+
+msgid ""
+"Mux found no words, or they have not been fetched yet. \"Check with Mux\" "
+"fetches them."
+msgstr ""
+
+msgid "Check with Mux"
+msgstr ""
+
+#, python-format
+msgid "The upload could not be started. %(error)s"
+msgstr ""
+
+msgid "Back to the video"
+msgstr ""
+
+#, python-format
+msgid "Choose the file for <strong>%(title)s</strong>."
+msgstr ""
+
+msgid "The video could not be added. Fix the form and choose the file again."
+msgstr ""
+
+msgid "The upload has finished. Choosing the video…"
+msgstr ""
+
+msgid ""
+"The upload has finished. Taking you to the video while Mux processes it…"
+msgstr ""
+
+msgid "The upload failed. Reload this page to try again."
+msgstr ""
+
+#, python-format
+msgid "The upload failed (%(detail)s). Reload this page to try again."
+msgstr ""
+
+msgid "Copied"
+msgstr ""
+
+#, python-format
+msgid "Poster time set to %(seconds)s seconds. Save to keep it."
+msgstr ""
+
+msgid "Mux refused the access token (MUX_TOKEN_ID and MUX_TOKEN_SECRET)."
+msgstr ""
+
+msgid "Mux could not be reached or returned an error. Try again shortly."
+msgstr ""
+
+msgid "Add a video"
+msgstr ""
+
+msgid "Save without a file"
+msgstr ""
+
+msgid "Saving…"
+msgstr ""
+
+#, python-format
+msgid ""
+"The video was added, but its upload could not be started. %(reason)s Open "
+"the video to try again."
+msgstr ""
+
+#, python-format
+msgid "Playback could not be changed. %(reason)s"
+msgstr ""
+
+msgid "The captions setting was saved here but not changed at Mux."
+msgstr ""
+
+msgid "The new title was saved here but not sent to Mux."
+msgstr ""
+
+msgid "The poster time was saved here but Mux did not accept it."
+msgstr ""
+
+msgid ""
+"Mux is writing the captions, which takes about a tenth of the video's "
+"length. The transcript appears here when they are done."
+msgstr ""
+
+msgid ""
+"Are you sure you want to delete this video? It will also be deleted from "
+"Mux, which cannot be undone."
+msgstr ""
+
+#, python-format
+msgid "The video was not deleted. %(reason)s"
+msgstr ""
+
+msgid "Upload"
+msgstr ""
+
+msgid "This video already has a file."
+msgstr ""
+
+msgid "Videos"
+msgstr ""
+
+#, python-format
+msgid "Checked with Mux: %(status)s."
+msgstr ""
+
+msgid "Choose a video"
+msgstr ""
+
+msgid "Choose another video"
+msgstr ""
+
+msgid "Edit this video"
+msgstr ""
+
+msgid "Add without a file"
+msgstr ""
+
+#, python-format
+msgid "%(count)s video"
+msgid_plural "%(count)s videos"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "Audio · %(length)s"
+msgstr ""
+
+msgid "Uploading"
+msgstr ""
+
+msgid "Can't be played"
+msgstr ""

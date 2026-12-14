@@ -1,113 +1,369 @@
 # wagtail-mux
 
-Upload videos to Mux from the Wagtail admin, keep a local record of Mux assets
-and use them in Wagtail pages.
+[![PyPI](https://img.shields.io/pypi/v/wagtail-mux.svg)](https://pypi.org/project/wagtail-mux/)
+[![Tests](https://github.com/tomdyson/wagtail-mux/actions/workflows/test.yml/badge.svg)](https://github.com/tomdyson/wagtail-mux/actions/workflows/test.yml)
+[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
-https://user-images.githubusercontent.com/15543/125639203-844a8185-8700-441b-baab-b1458aab92d3.mp4
+Video for [Wagtail](https://wagtail.org/), hosted by [Mux](https://www.mux.com/).
+Editors upload from the Wagtail admin, straight from the browser to Mux, and
+choose videos in pages the way they choose images. Mux does the encoding,
+streaming, thumbnails and captions; your site keeps a small record of each
+video.
 
-## Local development
+![The videos listing in the Wagtail admin](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/listing.png)
 
-1. Create a `.env` file at the root of your project (next to `manage.py`)
-2. Add Mux API credentials to `.env`, e.g.
+## What you get
 
+- **A Videos section in the admin.** One page to describe a video and drop
+  its file; a listing with thumbnails, lengths and status; and an edit
+  screen whose player appears by itself when Mux has finished.
+- **A chooser and a StreamField block.** The chooser has an Upload tab, so
+  an editor can add a video without leaving the page they are writing.
+- **Template tags.** `{% mux_player %}` and `{% mux_thumbnail_url %}`.
+- **Public or signed playback**, set per video and changeable later.
+- **Captions and transcripts.** Mux writes captions from the speech, per
+  video and only if you ask; the transcript is stored and searchable.
+- **Poster frames.** Pause the player on the frame you want and press a
+  button.
+- **Audio too.** A file with no picture gets an audio player.
+- **Your own fields.** The video model is swappable, like Wagtail's images.
+- **Kept in step with Mux** by a webhook that checks Mux's signature, with
+  a `mux_sync` command for catching up.
+
+Needs Wagtail 8.1 or later, which means Python 3.11 or later. Live streaming is not
+covered.
+
+| | |
+|---|---|
+| ![Adding a video](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/add.png) | ![The edit screen](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/edit.png) |
+| ![The chooser](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/chooser.png) | ![Chosen videos in the page editor](https://raw.githubusercontent.com/tomdyson/wagtail-mux/main/docs/images/page-editor.png) |
+
+## Contents
+
+- [Install](#install)
+- [Adding a video](#adding-a-video)
+- [Captions and transcripts](#captions-and-transcripts)
+- [Using videos in pages](#using-videos-in-pages)
+- [Public and signed playback](#public-and-signed-playback)
+- [Adding your own fields](#adding-your-own-fields)
+- [Settings](#settings)
+- [Keeping in step with Mux](#keeping-in-step-with-mux)
+- [What it costs](#what-it-costs)
+- [Translations](#translations)
+- [Development](#development)
+
+## Install
+
+```bash
+pip install wagtail-mux
 ```
-MUX_TOKEN_ID=your id
-MUX_TOKEN_SECRET=your secret
-```
 
-3. Add the app's URLs to your project's `urls.py` (for webhook support):
+Add the app and its settings:
 
 ```python
-# Add to imports
-from mux import urls as mux_urls
+INSTALLED_APPS = [
+    # ...
+    "wagtail_mux",
+]
 
-# Add to urlpatterns
-urlpatterns = urlpatterns + [
-  path("mux/", include(mux_urls)),
+MUX_TOKEN_ID = os.environ["MUX_TOKEN_ID"]
+MUX_TOKEN_SECRET = os.environ["MUX_TOKEN_SECRET"]
+MUX_WEBHOOK_SECRET = os.environ.get("MUX_WEBHOOK_SECRET")
+
+# Only for signed playback:
+MUX_SIGNING_KEY_ID = os.environ.get("MUX_SIGNING_KEY_ID")
+MUX_SIGNING_PRIVATE_KEY = os.environ.get("MUX_SIGNING_PRIVATE_KEY")
+```
+
+Add the webhook URL, then migrate:
+
+```python
+urlpatterns = [
+    path("mux/", include("wagtail_mux.urls")),
+    # ...
 ]
 ```
 
-4. In a virtual environment:
-
 ```bash
-pip install -r requirements.txt
-./manage.py migrate
-./manage.py createsuperuser
-./manage.py mux_sync
-./manage.py runserver
+python manage.py migrate
 ```
 
-5. Use ngrok or similar to expose your local development to the web (for Mux
-   webhooks):
+### In the Mux dashboard
 
-```bash
-ngrok http 8000
-```
+1. **Access token** (Settings → Access Tokens): Mux Video, read and write.
+   Its ID and secret are `MUX_TOKEN_ID` and `MUX_TOKEN_SECRET`.
+2. **Webhook** (Settings → Webhooks): point it at
+   `https://your-site.example/mux/webhook/`. Its signing secret is
+   `MUX_WEBHOOK_SECRET`.
+3. **Signing key** (Settings → Signing Keys), if you want signed playback. Use
+   the base64 private key Mux shows you as `MUX_SIGNING_PRIVATE_KEY`.
 
-Then add the HTTPS URL + `/mux/webhook` to the Webhooks setting in the Mux
-admin.
+Use a Mux environment of its own for each site if you can. If an environment
+is shared, set `MUX_IMPORT_UNKNOWN_ASSETS = False` so that this site keeps
+only the videos uploaded through it.
 
-6. Add Mux videos to your pages, e.g.
+## Adding a video
+
+**Videos → Add video** is one page: a title, whether playback is public or
+signed, captions, and a box to drop the file on. Choosing the file creates
+the video and sends the file from the browser directly to Mux. Leave the
+title blank to use the file's name.
+
+When the upload finishes you land on the video's edit screen, which follows
+Mux's progress by itself and shows the player once the video is ready. With
+a webhook the site hears from Mux directly; without one (on a laptop, say)
+the screen asks Mux while it is open, and has a **Check with Mux** button.
+
+Each video records the name of the uploaded file and who added it. A file
+with no picture is marked audio-only and gets an audio player.
+
+On the edit screen:
+
+- **Title**: changing it also relabels the asset in the Mux dashboard.
+- **Poster time**: the second of the video to use as its still image. Pause
+  the player where you want it and press **Use this frame as the poster**. It
+  is saved to the asset at Mux as well, so the Mux dashboard and players
+  elsewhere show the same frame.
+- **Captions**: see below.
+- **Collection**: for filing and filtering videos. Permissions are for all
+  videos, not per collection.
+
+## Captions and transcripts
+
+Mux can write captions from the speech in a video, at no extra charge. They
+are off unless you choose a language in the **Captions** field, on the add
+form or later on the edit screen. Nothing is captioned automatically.
+
+- Chosen before the upload, the captions are asked for with the file. Chosen
+  later, Mux is asked when you save. Either way they take about a tenth of
+  the video's length to arrive.
+- Viewers turn them on and off in the player. Mux Player shows them when the
+  video starts; pass `default_hidden_captions=True` to `{% mux_player %}` to
+  start with them off.
+- The words are stored on the video as `transcript` and indexed, so the
+  admin's search box, the chooser and Wagtail search all find a video by
+  what is said in it. Print it with `{{ video.transcript|linebreaks }}`.
+  `video.get_captions_url` is the address of the timed WebVTT file.
+- Changing the language, or choosing *No captions*, deletes the captions at
+  Mux and the transcript here.
+- Captions that came with an imported asset are picked up, transcript
+  included.
+
+Mux says the captions work well for reasonably clear speech and less well
+over music, noise or long silences, and that they should be in the language
+spoken, not a translation. The transcript is Mux's and can't be corrected
+here. A video has one caption track in this package; other text tracks on
+the asset still appear in the player.
+
+`MUX_CAPTION_LANGUAGES` sets which languages are offered. Mux calls English,
+Spanish, Italian, Portuguese, German and French stable and the rest beta.
+
+## Using videos in pages
+
+A foreign key gets the chooser automatically. The chooser lists videos with
+their thumbnails, and has an **Upload** tab, so an editor can add a video
+without leaving the page they are writing. A chosen video shows its
+thumbnail and length, or what it is waiting for.
 
 ```python
-class VideoPage(Page):
-    date = models.DateField("Publish date")
-    body = RichTextField()
-    video = models.ForeignKey(
-        "mux.Video", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
-    )
+from wagtail.admin.panels import FieldPanel
+from wagtail.fields import StreamField
+from wagtail.models import Page
+from wagtail_mux.blocks import MuxVideoChooserBlock
+from wagtail_mux.models import get_video_model_string
 
-    content_panels = Page.content_panels + [
-        FieldPanel("date"),
-        FieldPanel("body", classname="full"),
-        ModelChooserPanel("video"), # https://github.com/neon-jungle/wagtailmodelchooser
-    ]
+
+class ConcertPage(Page):
+    video = models.ForeignKey(
+        get_video_model_string(),
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    body = StreamField([("video", MuxVideoChooserBlock())], blank=True)
+
+    content_panels = Page.content_panels + [FieldPanel("video"), FieldPanel("body")]
 ```
 
-Your template might look something like this:
+In the template:
 
 ```html
-{% extends "base.html" %}
-{% load wagtailcore_tags %}
+{% load wagtailcore_tags wagtail_mux_tags %}
 
-{% block extra_css %}
-  <link rel="stylesheet" href="https://unpkg.com/@mux/videojs-kit@0.1/dist/index.css">
-{% endblock %}
+<head>
+  {% mux_player_script %}
+</head>
 
-{% block content %}
-  {% if page.video.mux_public_playback_id %}
-    <video id="my-player" class="video-js vjs-16-9" controls preload="auto" width="100%" data-setup='{}'>
-      <source src="{{ page.video.mux_public_playback_id }}" type="video/mux" />
-    </video>
-  {% endif %}
-{% endblock %}
+{% mux_player page.video %}
+{% mux_player page.video accent_color="#4f46e5" autoplay=True %}
 
-{% block extra_js %}
-  <script src="https://unpkg.com/@mux/videojs-kit@0.1/dist/index.js"></script>
-{% endblock %}
+{% include_block page.body %}
+
+<img src="{% mux_thumbnail_url page.video width=640 %}" alt="">
 ```
 
-## In production
+`{% mux_player %}` renders nothing until the video is ready. Extra arguments
+become attributes of `<mux-player>`, with underscores turned into hyphens. To
+change the markup, override `wagtail_mux/player.html`; for the block,
+`wagtail_mux/blocks/video.html`.
 
-- Make your Mux API credentials available as environment variables
-- Update the webhook settings in the Mux admin
+Mux describes Mux Player as in maintenance mode and points new projects to
+Video.js. The player template is the only place that would need to change.
 
-## TODO
+## Public and signed playback
 
-- [x] Create a Video model with title, tags and Mux references (asset and
-  playback)
-- [x] Sync Mux assets with local Video model
-- [x] Make endpoint to trigger sync from Mux webhooks
-- [x] Handle deletions in webhook
-- [x] Use modeladmin instead of snippets
-- [x] Use a model chooser (e.g.
-  [wagtailmodelchooser](https://github.com/neon-jungle/wagtailmodelchooser))
-  instead of the snippet chooser
-- [x] Enable
-  [direct upload](https://docs.mux.com/guides/video/upload-files-directly) from
-  admin screen
-- [ ] Record demo
-- [ ] Remove page models, simplify migrations
-- [ ] Create package
-  - needs `mux-python==2.0.0rc1` and `wagtail-modelchooser`
-- [ ] Handle updates in webhook (e.g. subtitles added)
+- **Public**: anyone who has the video's address can play it.
+- **Signed**: the video plays only with a short-lived token, which
+  `{% mux_player %}` and `{% mux_thumbnail_url %}` add for you. Tokens last 12
+  hours by default (`MUX_SIGNED_TOKEN_TTL`), so a cached page must not be
+  kept longer than that.
+
+Changing a video from public to signed on its edit screen removes the public
+playback ID at Mux, so copies of the old address stop working. Changing from
+signed to public adds a public ID. If Mux cannot apply the change, the form
+shows an error and keeps the previous setting until you save successfully.
+Changing playback while an upload is pending cancels that upload. Upload the
+file again to use the new playback setting.
+
+Signed playback controls who can fetch the video; it is the page that decides
+who gets a token. Put the page behind Wagtail's page privacy, or your own
+check, if only some people should watch.
+
+## Adding your own fields
+
+The built-in model holds what Mux needs and little else. What a video means
+on a page (a caption, who is in it, whether to show it) usually belongs on
+the page. For fields that belong to the video itself, make your own model:
+
+```python
+# myapp/models.py
+from wagtail_mux.models import AbstractMuxVideo
+
+
+class Video(AbstractMuxVideo):
+    credit = models.CharField(max_length=255, blank=True)
+
+    admin_create_form_fields = AbstractMuxVideo.admin_create_form_fields + ["credit"]
+    admin_edit_form_fields = AbstractMuxVideo.admin_edit_form_fields + ["credit"]
+```
+
+```python
+# settings.py
+WAGTAIL_MUX_VIDEO_MODEL = "myapp.Video"
+```
+
+Decide this before you have videos: changing the setting later does not move
+existing records. Everywhere else, refer to the model with
+`get_video_model()` or, in foreign keys, `get_video_model_string()`, both
+from `wagtail_mux.models`. The built-in model's table is still created, and
+stays empty.
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| `WAGTAIL_MUX_VIDEO_MODEL` | `"wagtail_mux.MuxVideo"` | Your own video model, if you have one. |
+| `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET` | | API access token. |
+| `MUX_WEBHOOK_SECRET` | | Webhooks are refused (503) without it. |
+| `MUX_SIGNING_KEY_ID`, `MUX_SIGNING_PRIVATE_KEY` | | For signed playback. The key may be base64 or PEM. |
+| `MUX_PLAYBACK_POLICY` | `"public"` | What a new video starts as: `"public"` or `"signed"`. |
+| `MUX_VIDEO_QUALITY` | `None` | `"basic"`, `"plus"` or `"premium"`; `None` uses the Mux environment's default. |
+| `MUX_SIGNED_TOKEN_TTL` | `43200` | Seconds a signed token lasts. |
+| `MUX_WEBHOOK_TOLERANCE` | `300` | Seconds a webhook's timestamp may be out by. |
+| `MUX_IMPORT_UNKNOWN_ASSETS` | `True` | Make records for assets created outside this site. |
+| `MUX_DELETE_ASSET_ON_DELETE` | `True` | Deleting a video in the admin deletes the asset at Mux. |
+| `MUX_UPLOAD_CORS_ORIGIN` | `None` | Origin allowed to upload; defaults to the admin's own. |
+| `MUX_CAPTION_LANGUAGES` | `None` | `(code, name)` pairs to offer for captions; `None` offers every language Mux can transcribe. |
+| `MUX_TEST_ASSETS` | `False` | Create Mux test assets (free, watermarked, short-lived). |
+| `MUX_PLAYER_SCRIPT_URL`, `MUX_UPLOADER_SCRIPT_URL` | jsDelivr | Where the two web components load from. |
+
+The admin loads `<mux-uploader>` and `<mux-player>` from jsDelivr. If your
+admin has a Content Security Policy, allow those scripts, `https://*.mux.com`
+and the upload host, or point the two URL settings at copies you host.
+
+## Keeping in step with Mux
+
+Webhooks do the work: `video.asset.created`, `ready`, `updated`, `errored` and
+`deleted`, `video.upload.asset_created`, and for captions
+`video.asset.track.created`, `ready`, `errored`, `skipped` and `deleted`. Each request's `Mux-Signature`
+is checked against `MUX_WEBHOOK_SECRET`; anything unsigned, wrongly signed or
+more than five minutes old gets a 403.
+
+An uploaded file is matched to its record by the upload's ID, and by a random
+ID sent to Mux as the asset's `passthrough`, so the title you typed stays on
+the video.
+
+To catch up after downtime:
+
+```bash
+python manage.py mux_sync              # follows MUX_IMPORT_UNKNOWN_ASSETS
+python manage.py mux_sync --no-import  # only videos this site already has
+```
+
+It lists any video whose asset has gone from Mux, and deletes nothing.
+
+## What it costs
+
+Mux charges for the minutes of video you store and the minutes people watch;
+this package adds nothing to that. Captions written by Mux are free. See
+[Mux's pricing](https://www.mux.com/pricing) for current figures.
+
+Setting `MUX_TEST_ASSETS = True` makes every upload a Mux test asset: free,
+watermarked, cut to ten seconds and deleted after a day. It is useful while
+you are setting a site up.
+
+## Translations
+
+The admin's text is marked for translation, and the source catalogue is in
+`wagtail_mux/locale`. To add a language:
+
+```bash
+cd wagtail_mux
+django-admin makemessages -l fr
+# translate locale/fr/LC_MESSAGES/django.po, then
+django-admin compilemessages
+```
+
+Pull requests with translations are welcome.
+
+## Development
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[testing]"
+pytest
+```
+
+The tests never contact Mux. The test project uses a video model of its own;
+to run against the built-in one as well:
+
+```bash
+WAGTAIL_MUX_TEST_MODEL=wagtail_mux.MuxVideo pytest
+```
+
+`tests/` is also a small Wagtail project for trying the admin by hand:
+
+```bash
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver
+```
+
+It reads Mux credentials from the environment, or from a `.env` file beside
+`manage.py` with `MUX_TOKEN_ID=...` lines, which git ignores.
+
+To receive webhooks on a laptop, Mux's CLI can forward them, signed:
+
+```bash
+npx @mux/cli webhooks listen --forward-to http://localhost:8000/mux/webhook/
+```
+
+It prints the signing secret to use as `MUX_WEBHOOK_SECRET`.
+
+The chooser and the upload box are small scripts in
+`wagtail_mux/static/wagtail_mux/js`, with no build step.
+
+## Licence
+
+BSD 3-Clause. See [LICENSE](LICENSE).
