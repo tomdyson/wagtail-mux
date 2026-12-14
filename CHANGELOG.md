@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-14)
 
 - **An API for videos, experimental**, on Wagtail's API v3 (a preview, which
   may change; this will change with it). Loaded only when `wagtail.api.v3`
