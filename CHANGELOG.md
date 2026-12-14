@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-14)
 
 First release as an installable package. The 2021 prototype was a demo
 project; this is a rewrite for Wagtail 8.1.
@@ -16,3 +16,6 @@ project; this is a rewrite for Wagtail 8.1.
   for search.
 - Audio-only files, collections, and a swappable video model.
 - A webhook endpoint that verifies Mux's signature, and a `mux_sync` command.
+- Out-of-order webhooks are ignored, a playback change that Mux refuses is
+  not saved, and a collection that holds videos can't be deleted.
+- Admin text is marked for translation. BSD 3-clause licence.
