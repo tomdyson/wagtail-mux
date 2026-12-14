@@ -26,6 +26,7 @@ __all__ = [
     "NotFoundException",
     "create_direct_upload",
     "get_direct_upload",
+    "cancel_direct_upload",
     "get_asset",
     "iter_assets",
     "delete_asset",
@@ -120,6 +121,12 @@ def create_direct_upload(video, cors_origin):
 
 def get_direct_upload(upload_id):
     return _call("GET", "/video/v1/uploads/{UPLOAD_ID}", {"UPLOAD_ID": upload_id})
+
+
+def cancel_direct_upload(upload_id):
+    return _call(
+        "PUT", "/video/v1/uploads/{UPLOAD_ID}/cancel", {"UPLOAD_ID": upload_id}
+    )
 
 
 def get_asset(asset_id):

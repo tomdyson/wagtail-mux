@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-14 16:48+0000\n"
+"POT-Creation-Date: 2026-12-14 17:45+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,6 +17,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
 #, python-format
 msgid "%(language)s (failed)"
 msgstr ""
@@ -92,6 +93,11 @@ msgid "Turkish"
 msgstr ""
 
 msgid "Ukrainian"
+msgstr ""
+
+msgid ""
+"Changing playback cancels the pending upload. You will need to upload the "
+"file again."
 msgstr ""
 
 msgid "Leave blank to use the file's name."
@@ -199,6 +205,9 @@ msgid ""
 msgstr ""
 
 msgid "File"
+msgstr ""
+
+msgid "Preview unavailable"
 msgstr ""
 
 msgid "No file yet"
@@ -364,10 +373,11 @@ msgid ""
 "the video to try again."
 msgstr ""
 
-msgid "The captions setting was saved here but not changed at Mux."
+#, python-format
+msgid "Playback could not be changed. %(reason)s"
 msgstr ""
 
-msgid "The playback setting was saved here but not changed at Mux."
+msgid "The captions setting was saved here but not changed at Mux."
 msgstr ""
 
 msgid "The new title was saved here but not sent to Mux."
@@ -414,6 +424,12 @@ msgstr ""
 
 msgid "Add without a file"
 msgstr ""
+
+#, python-format
+msgid "%(count)s video"
+msgid_plural "%(count)s videos"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "Audio · %(length)s"

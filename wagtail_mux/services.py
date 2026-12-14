@@ -41,17 +41,18 @@ def _policy(playback_id):
     return str(playback_id.get("policy") or "")
 
 
-def find_video(asset=None, upload_id=None):
+def find_video(asset=None, upload_id=None, *, lock=False):
     """The record for an asset: by asset ID, then upload ID, then passthrough."""
     asset = asset or {}
+    videos = _videos().select_for_update() if lock else _videos()
     asset_id = asset.get("id")
     if asset_id:
-        video = _videos().filter(asset_id=asset_id).first()
+        video = videos.filter(asset_id=asset_id).first()
         if video:
             return video
     upload_id = upload_id or asset.get("upload_id")
     if upload_id:
-        video = _videos().filter(upload_id=upload_id, asset_id="").first()
+        video = videos.filter(upload_id=upload_id, asset_id="").first()
         if video:
             return video
     passthrough = asset.get("passthrough")
@@ -60,12 +61,31 @@ def find_video(asset=None, upload_id=None):
             uid = uuid.UUID(str(passthrough))
         except ValueError:
             return None
-        return _videos().filter(uid=uid, asset_id="").first()
+        return videos.filter(uid=uid, asset_id="").first()
     return None
 
 
-def apply_asset(video, asset, save=True):
+def _apply_playback_ids(video, playback_ids):
+    by_policy = {}
+    for playback_id in playback_ids or []:
+        by_policy.setdefault(_policy(playback_id), playback_id.get("id") or "")
+    video.public_playback_id = by_policy.get("public", "")
+    video.signed_playback_id = by_policy.get("signed", "")
+
+
+def apply_asset(video, asset, save=True, *, event_at=None):
     """Copy what Mux says about an asset onto its record."""
+    if event_at and video.last_asset_event_at and event_at < video.last_asset_event_at:
+        return video
+    # Polls and older webhooks may have no event timestamp. Never roll a
+    # finished asset back to its initial snapshot, including its playback IDs.
+    if asset.get("status") == "preparing" and video.status in (
+        VideoStatus.READY,
+        VideoStatus.ERRORED,
+    ):
+        return video
+    if event_at:
+        video.last_asset_event_at = event_at
     video.asset_id = asset["id"]
     if asset.get("upload_id") and not video.upload_id:
         video.upload_id = asset["upload_id"]
@@ -75,11 +95,7 @@ def apply_asset(video, asset, save=True):
         video.status = status
 
     if "playback_ids" in asset:
-        by_policy = {}
-        for playback_id in asset.get("playback_ids") or []:
-            by_policy.setdefault(_policy(playback_id), playback_id.get("id") or "")
-        video.public_playback_id = by_policy.get("public", "")
-        video.signed_playback_id = by_policy.get("signed", "")
+        _apply_playback_ids(video, asset["playback_ids"])
 
     if asset.get("duration") is not None:
         video.duration = float(asset["duration"])
@@ -104,7 +120,24 @@ def apply_asset(video, asset, save=True):
         video.error_message = ""
 
     if save:
-        video.save()
+        video.save(
+            update_fields=[
+                "asset_id",
+                "upload_id",
+                "status",
+                "public_playback_id",
+                "signed_playback_id",
+                "duration",
+                "aspect_ratio",
+                "resolution",
+                "thumbnail_time",
+                "audio_only",
+                "error_message",
+                "last_asset_event_at",
+                "updated_at",
+                *CAPTION_FIELDS,
+            ]
+        )
     return video
 
 
@@ -115,13 +148,13 @@ def _created_at(asset):
         return None
 
 
-def import_asset(asset):
+def import_asset(asset, *, event_at=None):
     """Make a record for an asset this site did not upload."""
     meta = asset.get("meta") or {}
-    video = get_video_model()(
-        title=meta.get("title") or f"Mux asset {asset['id'][:8]}"
-    )
-    apply_asset(video, asset, save=False)
+    model = get_video_model()
+    title = meta.get("title") or f"Mux asset {asset['id'][:8]}"
+    video = model(title=title[: model._meta.get_field("title").max_length])
+    apply_asset(video, asset, save=False, event_at=event_at)
     # Follow the asset: a signed-only asset can't be played as public.
     if video.signed_playback_id and not video.public_playback_id:
         video.playback_policy = PlaybackPolicy.SIGNED
@@ -135,41 +168,45 @@ def import_asset(asset):
             video.save()
     except IntegrityError:
         # Another request imported the same asset a moment ago.
-        video = _videos().get(asset_id=asset["id"])
-        apply_asset(video, asset)
+        with transaction.atomic():
+            video = _videos().select_for_update().get(asset_id=asset["id"])
+            apply_asset(video, asset, event_at=event_at)
     return video
 
 
-def sync_asset(asset, allow_import=None):
+def sync_asset(asset, allow_import=None, *, event_at=None):
     """Update the record for an asset, importing it if allowed.
 
     Returns ``(video, created)``; ``video`` is None when the asset is unknown
     and importing is off.
     """
-    video = find_video(asset)
-    if video:
-        apply_asset(video, asset)
-        settle_captions(video)
-        return video, False
     if allow_import is None:
         allow_import = get_setting("MUX_IMPORT_UNKNOWN_ASSETS")
-    if not allow_import:
-        return None, False
-    video = import_asset(asset)
+    with transaction.atomic():
+        video = find_video(asset, lock=True)
+        created = video is None
+        if video:
+            apply_asset(video, asset, event_at=event_at)
+        elif allow_import:
+            video = import_asset(asset, event_at=event_at)
+        else:
+            return None, False
+    # Caption work may call Mux. Release the row lock first.
     settle_captions(video)
-    return video, True
+    return video, created
 
 
+@transaction.atomic
 def link_upload(upload):
     """A direct upload has produced an asset: note the asset's ID."""
     asset_id = upload.get("asset_id")
-    video = find_video(upload_id=upload.get("id"))
+    video = find_video(upload_id=upload.get("id"), lock=True)
     if not (video and asset_id):
         return None
     video.asset_id = asset_id
     if video.status == VideoStatus.WAITING:
         video.status = VideoStatus.PREPARING
-    video.save()
+    video.save(update_fields=["asset_id", "status", "updated_at"])
     return video
 
 
@@ -200,21 +237,25 @@ def start_upload(video, cors_origin):
                 link_upload(upload)
                 video.refresh_from_db()
                 return None
-            # An upload URL carries the captions choice made when it was
-            # created; one made before the choice changed is no use.
+            # An upload URL carries the policy and captions chosen at creation.
             carries_captions = video.caption_status == CaptionStatus.PREPARING
-            if (
-                upload.get("status") == "waiting"
-                and upload.get("url")
-                and carries_captions == bool(video.caption_language)
-            ):
-                return upload["url"]
+            settings = upload.get("new_asset_settings") or {}
+            policies = settings.get("playback_policies") or settings.get(
+                "playback_policy"
+            )
+            if upload.get("status") == "waiting":
+                if policies != [video.playback_policy]:
+                    client.cancel_direct_upload(video.upload_id)
+                elif upload.get("url") and carries_captions == bool(
+                    video.caption_language
+                ):
+                    return upload["url"]
     upload = client.create_direct_upload(video, cors_origin)
     video.upload_id = upload["id"]
     if video.caption_language:
         # Asked for with the upload, so not to be asked for again.
         video.caption_status = CaptionStatus.PREPARING
-    video.save()
+    video.save(update_fields=["upload_id", "caption_status", "updated_at"])
     return upload["url"]
 
 
@@ -226,18 +267,26 @@ def refresh_video(video):
         except client.NotFoundException:
             upload = {}
         if upload.get("asset_id"):
-            video.asset_id = upload["asset_id"]
-            video.status = VideoStatus.PREPARING
-            video.save()
+            link_upload(upload)
+            video.refresh_from_db()
     if video.asset_id:
+        # Do not hold a row lock over the network. If an edit or webhook
+        # landed meanwhile, the next poll can fetch a fresh snapshot.
+        version = video.updated_at
         try:
             asset = client.get_asset(video.asset_id)
         except client.NotFoundException:
-            video.status = VideoStatus.ERRORED
-            video.error_message = "This asset no longer exists at Mux."
-            video.save()
-            return video
-        apply_asset(video, asset)
+            asset = None
+        with transaction.atomic():
+            video.refresh_from_db(from_queryset=_videos().select_for_update())
+            if version != video.updated_at:
+                return video
+            if asset is None:
+                video.status = VideoStatus.ERRORED
+                video.error_message = "This asset no longer exists at Mux."
+                video.save(update_fields=["status", "error_message", "updated_at"])
+                return video
+            apply_asset(video, asset)
         settle_captions(video)
     return video
 
@@ -248,6 +297,31 @@ def set_playback_policy(video):
     Going signed removes the public playback ID, so copies of the public
     address stop working. Going public keeps the signed ID, which does no harm.
     """
+    if not video.asset_id and video.upload_id:
+        # An outstanding URL can still create an asset with the old policy.
+        # If it has finished already, change that asset's IDs instead.
+        try:
+            upload = client.get_direct_upload(video.upload_id)
+        except client.NotFoundException:
+            upload = {}
+        if upload.get("asset_id"):
+            video.asset_id = upload["asset_id"]
+            video.status = VideoStatus.PREPARING
+            video.save(update_fields=["asset_id", "status", "updated_at"])
+        else:
+            if upload.get("status") == "waiting":
+                client.cancel_direct_upload(video.upload_id)
+            video.upload_id = ""
+            video.source_filename = ""
+            video.caption_status = ""
+            video.save(
+                update_fields=[
+                    "upload_id",
+                    "source_filename",
+                    "caption_status",
+                    "updated_at",
+                ]
+            )
     if not video.asset_id:
         return video
     wanted = video.playback_policy
@@ -259,8 +333,17 @@ def set_playback_policy(video):
         for playback_id in [p for p in playback_ids if _policy(p) == "public"]:
             client.delete_playback_id(video.asset_id, playback_id["id"])
             playback_ids.remove(playback_id)
-    asset["playback_ids"] = playback_ids
-    return apply_asset(video, asset)
+    # The snapshot predates any other changes made on this same form.
+    _apply_playback_ids(video, playback_ids)
+    video.save(
+        update_fields=[
+            "playback_policy",
+            "public_playback_id",
+            "signed_playback_id",
+            "updated_at",
+        ]
+    )
+    return video
 
 
 def push_title(video):
@@ -286,6 +369,14 @@ def push_thumbnail_time(video):
 #
 # A video has at most one caption track here: the one Mux writes from its
 # speech. Any others on the asset still show in the player's captions menu.
+
+CAPTION_FIELDS = (
+    "caption_language",
+    "caption_status",
+    "caption_track_id",
+    "caption_error",
+    "transcript",
+)
 
 
 def _is_caption_track(track):
@@ -385,7 +476,7 @@ def sync_track(track, deleted=False):
         video = _videos().filter(caption_track_id=track["id"]).first()
     if video is None or not apply_track(video, track, deleted=deleted):
         return None
-    video.save()
+    video.save(update_fields=[*CAPTION_FIELDS, "updated_at"])
     settle_captions(video)
     return video
 
@@ -403,7 +494,7 @@ def request_captions(video):
     if not audio:
         video.caption_status = CaptionStatus.ERRORED
         video.caption_error = "This video has no sound to caption."
-        video.save()
+        video.save(update_fields=["caption_status", "caption_error", "updated_at"])
         return False
     audio_track = next((t for t in audio if t.get("primary")), audio[0])
     tracks = client.generate_captions(
@@ -413,7 +504,15 @@ def request_captions(video):
     video.caption_status = CaptionStatus.PREPARING
     video.caption_error = ""
     video.transcript = ""
-    video.save()
+    video.save(
+        update_fields=[
+            "caption_track_id",
+            "caption_status",
+            "caption_error",
+            "transcript",
+            "updated_at",
+        ]
+    )
     return True
 
 
@@ -430,7 +529,7 @@ def fetch_transcript(video):
     video.transcript = client.get_transcript(
         playback_id, video.caption_track_id, token
     )
-    video.save()
+    video.save(update_fields=["transcript", "updated_at"])
     return True
 
 
@@ -459,7 +558,7 @@ def settle_captions(video):
             # Mux won't do it for this asset, so don't keep asking.
             video.caption_status = CaptionStatus.ERRORED
             video.caption_error = "Mux refused to write captions for this video."
-            video.save()
+            video.save(update_fields=["caption_status", "caption_error", "updated_at"])
     except (client.TranscriptError, ImproperlyConfigured) as e:
         logger.warning("Could not fetch the transcript of video %s: %s", video.pk, e)
 
@@ -477,5 +576,5 @@ def set_captions(video):
         except client.NotFoundException:
             pass  # Already gone from Mux.
     _clear_captions(video)
-    video.save()
+    video.save(update_fields=[*CAPTION_FIELDS, "updated_at"])
     return request_captions(video)

@@ -9,8 +9,12 @@ import hmac
 import json
 import logging
 import time
+from datetime import timezone
 
+from django.conf import settings
 from django.http import HttpResponse, JsonResponse
+from django.utils import timezone as django_timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
@@ -68,13 +72,32 @@ def verify_signature(body, header, secret, tolerance=None, now=None):
     return any(hmac.compare_digest(expected, s) for s in signatures)
 
 
-def handle_event(event_type, data, obj=None):
+def _event_time(value):
+    """Parse Mux's UTC timestamp in the same form as the database field."""
+    if not isinstance(value, str):
+        return None
+    try:
+        timestamp = parse_datetime(value)
+    except ValueError:
+        return None
+    if timestamp is None:
+        return None
+    if django_timezone.is_naive(timestamp):
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    if not settings.USE_TZ:
+        return django_timezone.make_naive(timestamp, timezone.utc)
+    return timestamp
+
+
+def handle_event(event_type, data, obj=None, *, created_at=None):
     """Act on one webhook event. Returns a short word saying what happened."""
     data = data or {}
     if event_type in ASSET_EVENTS:
         if not data.get("id"):
             return "ignored"
-        video, created = services.sync_asset(data)
+        # The envelope dates the event. data.created_at dates the asset.
+        event_at = _event_time(created_at)
+        video, created = services.sync_asset(data, event_at=event_at)
         if video is None:
             return "ignored"
         return "imported" if created else "updated"
@@ -104,6 +127,11 @@ def webhook(request):
         event_type = payload["type"]
     except (ValueError, KeyError, TypeError):
         return HttpResponse("Malformed payload.", status=400)
-    result = handle_event(event_type, payload.get("data"), payload.get("object"))
+    result = handle_event(
+        event_type,
+        payload.get("data"),
+        payload.get("object"),
+        created_at=payload.get("created_at"),
+    )
     logger.info("Mux webhook %s: %s", event_type, result)
     return JsonResponse({"status": result})

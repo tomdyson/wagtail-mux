@@ -99,6 +99,7 @@ def test_start_upload_reuses_an_upload_that_is_still_waiting(make_video, mux):
     mux.get_direct_upload.return_value = {
         "id": "upload-1",
         "status": "waiting",
+        "new_asset_settings": {"playback_policies": ["public"]},
         "url": "https://up/1",
     }
     assert services.start_upload(video, "https://cms.example") == "https://up/1"

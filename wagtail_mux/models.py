@@ -102,6 +102,7 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
     )
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
+    last_asset_event_at = models.DateTimeField(null=True, editable=False)
 
     # What Mux says about it; never edited by hand
     status = models.CharField(
@@ -189,8 +190,12 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
         return self.status == VideoStatus.READY
 
     @property
+    def needs_signing_keys(self):
+        return self.is_signed and not signing.is_configured()
+
+    @property
     def is_playable(self):
-        return self.is_ready and bool(self.playback_id)
+        return self.is_ready and bool(self.playback_id) and not self.needs_signing_keys
 
     @property
     def is_unsettled(self):
@@ -215,7 +220,7 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
 
     def get_thumbnail_url(self, width=None, height=None, time=None, fit_mode=None):
         """URL of a still image from the video, or '' if it has none."""
-        if not self.playback_id or self.audio_only:
+        if not self.playback_id or self.audio_only or self.needs_signing_keys:
             return ""
         if time is None:
             time = self.thumbnail_time
@@ -249,6 +254,8 @@ class AbstractMuxVideo(CollectionMember, index.Indexed, models.Model):
             return ""
         url = f"{STREAM_HOST}/{playback_id}/text/{self.caption_track_id}.{extension}"
         if playback_id == self.signed_playback_id:
+            if not signing.is_configured():
+                return ""
             # The same kind of token as for playing the video.
             url += "?token=" + signing.playback_token(playback_id)
         return url

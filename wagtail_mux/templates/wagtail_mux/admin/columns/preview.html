@@ -9,6 +9,8 @@
             {% icon name="warning" %}<span>{% trans "Failed" %}</span>
         {% elif video.status == "preparing" %}
             {% icon name="spinner" %}<span>{% trans "Processing" %}</span>
+        {% elif video.is_ready %}
+            {% icon name="warning" %}<span>{% trans "Preview unavailable" %}</span>
         {% else %}
             {% icon name="upload" %}<span>{% trans "No file yet" %}</span>
         {% endif %}

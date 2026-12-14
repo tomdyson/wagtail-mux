@@ -19,7 +19,7 @@ from wagtail.admin.views.generic.permissions import PermissionCheckedMixin
 from . import client, services
 from .columns import CaptionsColumn, PreviewColumn, StatusColumn, status_class
 from .conf import caption_language_name, get_setting
-from .models import CaptionStatus, VideoStatus, get_video_model
+from .models import VideoStatus, get_video_model
 from .widgets import chooser_preview
 
 logger = logging.getLogger(__name__)
@@ -213,10 +213,29 @@ class IndexView(generic.IndexView):
         ]
 
 
+class PlaybackChangeError(Exception):
+    """Abort Wagtail's save transaction if Mux cannot apply the policy."""
+
+
 class EditView(generic.EditView):
     upload_url_name = None
     refresh_url_name = None
     status_url_name = None
+
+    def form_valid(self, form):
+        try:
+            return super().form_valid(form)
+        except PlaybackChangeError as e:
+            # Wagtail wraps save_instance in a transaction. A failed policy
+            # change must roll back before we display the form for a retry.
+            form.instance.refresh_from_db()
+            self.produced_error_code = "playback_change_failed"
+            self.produced_error_message = _(
+                "Playback could not be changed. %(reason)s"
+            ) % {"reason": str(e)}
+            field = "playback_policy" if "playback_policy" in form.fields else None
+            form.add_error(field, self.produced_error_message)
+            return self.form_invalid(form)
 
     def save_instance(self):
         # Compare with what is stored, rather than trusting the form's idea of
@@ -228,6 +247,18 @@ class EditView(generic.EditView):
             .first()
         ) or {}
         video = super().save_instance()
+        policy_changed = video.playback_policy != stored.get("playback_policy")
+        needs_repair = (video.is_ready and not video.playback_id) or (
+            video.is_signed and video.public_playback_id
+        )
+        if (video.asset_id or video.upload_id) and (
+            policy_changed or (needs_repair and "playback_policy" in self.form.fields)
+        ):
+            try:
+                services.set_playback_policy(video)
+            except MUX_ERRORS as e:
+                logger.exception("Could not change Mux playback")
+                raise PlaybackChangeError(describe_error(e)) from e
         if video.caption_language != stored.get("caption_language"):
             # Before the file is uploaded this only resets what is stored
             # here; the upload itself then asks for the captions.
@@ -238,12 +269,6 @@ class EditView(generic.EditView):
             )
         if not video.asset_id:
             return video
-        if video.playback_policy != stored.get("playback_policy"):
-            self.tell_mux(
-                services.set_playback_policy,
-                video,
-                _("The playback setting was saved here but not changed at Mux."),
-            )
         if video.title != stored.get("title"):
             self.tell_mux(
                 services.push_title,

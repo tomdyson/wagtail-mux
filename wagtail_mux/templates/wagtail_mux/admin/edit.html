@@ -17,6 +17,11 @@
                     {% endif %}
                     <span class="mux-edit__tools-note" data-mux-poster-note role="status"></span>
                 </div>
+            {% elif video.is_ready and video.needs_signing_keys %}
+                <div class="mux-edit__state">
+                    {% icon name="warning" %}
+                    <p>{% trans "Signed playback needs the MUX_SIGNING_KEY_ID and MUX_SIGNING_PRIVATE_KEY settings." %}</p>
+                </div>
             {% elif upload_started %}
                 <div class="mux-edit__state">
                     {% icon name="spinner" %}
@@ -84,7 +89,9 @@
                     <summary>{% if video.transcript %}{% trans "Transcript" %}{% else %}{% trans "Transcript (none yet)" %}{% endif %}</summary>
                     {% if video.transcript %}
                         <div class="mux-transcript__text">{{ video.transcript }}</div>
-                        <p class="w-mt-2"><a href="{{ video.get_captions_url }}" target="_blank" rel="noopener">{% trans "Captions with timings (WebVTT)" %}</a></p>
+                        {% with captions_url=video.get_captions_url %}
+                            {% if captions_url %}<p class="w-mt-2"><a href="{{ captions_url }}" target="_blank" rel="noopener">{% trans "Captions with timings (WebVTT)" %}</a></p>{% endif %}
+                        {% endwith %}
                     {% else %}
                         <p class="w-mt-2">{% trans 'Mux found no words, or they have not been fetched yet. "Check with Mux" fetches them.' %}</p>
                     {% endif %}

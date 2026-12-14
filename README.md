@@ -221,7 +221,10 @@ Video.js. The player template is the only place that would need to change.
 
 Changing a video from public to signed on its edit screen removes the public
 playback ID at Mux, so copies of the old address stop working. Changing from
-signed to public adds a public ID.
+signed to public adds a public ID. If Mux cannot apply the change, the form
+shows an error and keeps the previous setting until you save successfully.
+Changing playback while an upload is pending cancels that upload. Upload the
+file again to use the new playback setting.
 
 Signed playback controls who can fetch the video; it is the page that decides
 who gets a token. Put the page behind Wagtail's page privacy, or your own

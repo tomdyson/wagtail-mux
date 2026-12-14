@@ -22,6 +22,12 @@ AUDIENCE_GIF = "g"
 AUDIENCE_STORYBOARD = "s"
 
 
+def is_configured():
+    return bool(
+        get_setting("MUX_SIGNING_KEY_ID") and get_setting("MUX_SIGNING_PRIVATE_KEY")
+    )
+
+
 @lru_cache(maxsize=4)
 def _load_private_key(text):
     """Return PEM bytes from MUX_SIGNING_PRIVATE_KEY.

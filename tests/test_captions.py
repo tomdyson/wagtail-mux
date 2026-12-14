@@ -142,6 +142,7 @@ def test_upload_address_is_reused_only_if_it_carries_the_same_choice(make_video,
     mux.get_direct_upload.return_value = {
         "id": "upload-1",
         "status": "waiting",
+        "new_asset_settings": {"playback_policies": ["public"]},
         "url": "https://up/1",
     }
     mux.create_direct_upload.return_value = {"id": "upload-2", "url": "https://up/2"}
@@ -151,6 +152,7 @@ def test_upload_address_is_reused_only_if_it_carries_the_same_choice(make_video,
     mux.get_direct_upload.return_value = {
         "id": "upload-2",
         "status": "waiting",
+        "new_asset_settings": {"playback_policies": ["public"]},
         "url": "https://up/2",
     }
     assert services.start_upload(video, "https://cms.example") == "https://up/2"

@@ -5,7 +5,8 @@ from django.utils.translation import gettext_lazy as _
 from wagtail.admin.forms import WagtailAdminModelForm
 from wagtail.models import Collection
 
-from .conf import caption_language_name, caption_languages, get_setting
+from . import signing
+from .conf import caption_language_name, caption_languages
 from .models import PlaybackPolicy, get_video_model
 
 
@@ -18,6 +19,14 @@ class BaseMuxVideoForm(WagtailAdminModelForm):
             del self.fields["collection"]
         if "caption_language" in self.fields:
             self.fields["caption_language"] = self.caption_language_field()
+        if (
+            "playback_policy" in self.fields
+            and self.instance.upload_id
+            and not self.instance.asset_id
+        ):
+            self.fields["playback_policy"].help_text = _(
+                "Changing playback cancels the pending upload. You will need to upload the file again."
+            )
         if self.instance.pk is None and "title" in self.fields:
             # On the add page the title can come from the file's name.
             self.fields["title"].required = False
@@ -52,10 +61,7 @@ class BaseMuxVideoForm(WagtailAdminModelForm):
 
     def clean_playback_policy(self):
         policy = self.cleaned_data["playback_policy"]
-        if policy == PlaybackPolicy.SIGNED and not (
-            get_setting("MUX_SIGNING_KEY_ID")
-            and get_setting("MUX_SIGNING_PRIVATE_KEY")
-        ):
+        if policy == PlaybackPolicy.SIGNED and not signing.is_configured():
             raise ValidationError(
                 _(
                     "Signed playback needs the MUX_SIGNING_KEY_ID and "
